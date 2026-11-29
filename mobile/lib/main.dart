@@ -8,16 +8,16 @@ void main() {
   runApp(const ProviderScope(child: YardimAgiApp()));
 }
 
-class YardimAgiApp                                                                 extends StatelessWidget {
+class YardimAgiApp extends ConsumerWidget {
   const YardimAgiApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp.router(
       debugShowCheckedModeBanner: false,
       title: 'YardımAğı',
       theme: AppTheme.lightTheme,
-      routerConfig: appRouter,
+      routerConfig: ref.watch(appRouterProvider),
     );
   }
 }

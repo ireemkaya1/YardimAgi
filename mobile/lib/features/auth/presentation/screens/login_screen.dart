@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-class LoginScreen extends StatefulWidget {
+import '../auth_controller.dart';
+
+class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
   @override
-  State<LoginScreen> createState() => _LoginScreenState();
+  ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -41,10 +44,6 @@ class _LoginScreenState extends State<LoginScreen> {
       return 'Şifrenizi girin.';
     }
 
-    if (value.length < 6) {
-      return 'Şifre en az 6 karakter olmalıdır.';
-    }
-
     return null;
   }
 
@@ -55,17 +54,15 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('Giriş işlemi yakında kullanıma sunulacaktır.'),
-        ),
-      );
+    ref
+        .read(authControllerProvider.notifier)
+        .login(_emailController.text.trim(), _passwordController.text);
   }
 
   @override
   Widget build(BuildContext context) {
+    final auth = ref.watch(authControllerProvider);
+    final loading = auth.status == AuthStatus.loading;
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
@@ -83,7 +80,10 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  minHeight: constraints.maxHeight - 64,
+                  minHeight: (constraints.maxHeight - 64).clamp(
+                    0.0,
+                    double.infinity,
+                  ),
                 ),
                 child: Center(
                   child: ConstrainedBox(
@@ -173,11 +173,23 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                             ),
                             const SizedBox(height: 28),
+                            if (auth.message case final message?) ...[
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  message,
+                                  style: TextStyle(color: colorScheme.error),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
                             SizedBox(
                               height: 52,
                               child: FilledButton(
-                                onPressed: _submit,
-                                child: const Text('Giriş Yap'),
+                                onPressed: loading ? null : _submit,
+                                child: loading
+                                    ? const Text('Giriş yapılıyor…')
+                                    : const Text('Giriş Yap'),
                               ),
                             ),
                           ],
