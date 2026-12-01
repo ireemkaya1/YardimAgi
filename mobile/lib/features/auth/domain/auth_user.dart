@@ -10,9 +10,15 @@ enum UserRole {
 }
 
 class AuthUser {
-  const AuthUser({required this.name, required this.role, this.center});
+  const AuthUser({
+    required this.name,
+    required this.email,
+    required this.role,
+    this.center,
+  });
 
   final String name;
+  final String email;
   final UserRole role;
   final String? center;
 }

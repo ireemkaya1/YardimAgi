@@ -1,0 +1,21 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../auth/presentation/auth_controller.dart';
+import '../data/work_item.dart';
+import '../data/work_repository.dart';
+
+final workRepositoryProvider = Provider(
+  (ref) => WorkRepository(ref.watch(apiClientProvider)),
+);
+
+final workFeedProvider = FutureProvider.autoDispose
+    .family<List<WorkItem>, WorkFeed>((ref, feed) {
+      final user = ref.watch(
+        authControllerProvider.select((state) => state.user),
+      );
+      if (user?.role != feed.role) return const [];
+      final cancellation = CancelToken();
+      ref.onDispose(cancellation.cancel);
+      return ref.watch(workRepositoryProvider).load(feed, cancellation);
+    }, retry: (_, _) => null);
