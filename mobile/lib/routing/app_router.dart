@@ -1,10 +1,14 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../features/auth/domain/auth_user.dart';
 import '../features/auth/presentation/auth_controller.dart';
 import '../features/auth/presentation/screens/login_screen.dart';
 import '../features/auth/presentation/screens/session_screen.dart';
+import '../features/coordination/presentation/screens/work_home_screen.dart';
+import '../features/coordination/presentation/screens/work_list_screen.dart';
+import 'role_shell.dart';
 
 abstract final class AppRouteNames {
   static const login = 'login';
@@ -19,11 +23,22 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     refreshListenable: refresh,
     redirect: (context, route) {
       final auth = ref.read(authControllerProvider);
-      final destination =
-          auth.status == AuthStatus.restoring || auth.user != null
-          ? '/session'
-          : '/login';
-      return route.uri.path == destination ? null : destination;
+      final path = route.uri.path;
+      final user = auth.user;
+      final String destination;
+      if (auth.status == AuthStatus.restoring) {
+        destination = '/session';
+      } else if (user == null) {
+        destination = '/login';
+      } else if (user.role == UserRole.admin) {
+        destination = '/admin';
+      } else {
+        final tabs = RoleTab.forRole(user.role);
+        destination = tabs.any((tab) => tab.path == path)
+            ? path
+            : RoleTab.home.path;
+      }
+      return path == destination ? null : destination;
     },
     routes: [
       GoRoute(
@@ -35,6 +50,44 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/session',
         name: AppRouteNames.session,
         builder: (context, state) => const SessionScreen(),
+      ),
+      GoRoute(
+        path: '/admin',
+        name: 'admin',
+        builder: (context, state) => const SessionScreen(admin: true),
+      ),
+      ShellRoute(
+        builder: (context, state, child) {
+          final user = ref.read(authControllerProvider).user;
+          if (user == null) return const SizedBox.shrink();
+          return RoleShell(
+            tabs: RoleTab.forRole(user.role),
+            path: state.uri.path,
+            child: child,
+          );
+        },
+        routes: [
+          for (final tab in RoleTab.values)
+            GoRoute(
+              path: tab.path,
+              name: tab.name,
+              builder: (context, state) => switch (tab) {
+                RoleTab.home => const WorkHomeScreen(),
+                RoleTab.requests => const WorkListScreen(isTask: false),
+                RoleTab.tasks => const WorkListScreen(isTask: true),
+                RoleTab.profile => const SessionScreen(),
+                RoleTab.newRequest => const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Yeni talep oluşturma yakında kullanıma açılacak.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              },
+            ),
+        ],
       ),
     ],
   );

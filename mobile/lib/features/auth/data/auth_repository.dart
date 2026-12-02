@@ -50,6 +50,7 @@ class AuthRepository {
     final data = response.data!;
     return AuthUser(
       name: data['full_name'] as String,
+      email: data['email'] as String,
       role: UserRole.values.byName((data['role'] as String).toLowerCase()),
       center: data['center_name'] as String? ?? data['center_id']?.toString(),
     );
