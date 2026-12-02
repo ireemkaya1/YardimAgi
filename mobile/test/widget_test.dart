@@ -13,6 +13,7 @@ import 'package:yardim_agi/core/theme/app_theme.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_locations.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_address.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_map_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/request_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/quantity_selector.dart';
 import 'package:yardim_agi/features/auth/presentation/auth_controller.dart';
 import 'package:yardim_agi/main.dart';
@@ -1290,4 +1291,287 @@ void main() {
       );
     },
   );
+
+  Map<String, Object?> requestDetailFixture(int id) => {
+    'id': id,
+    'status': 'OPEN',
+    'urgency': 'HIGH',
+    'people_number': 4,
+    'address': 'Yıldırım Mahallesi, Turan Sokak, Kapı No: 7',
+    'latitude': 38.500001,
+    'longitude': 27.701234,
+    'created_at': '2026-02-05T08:15:00Z',
+    'created_by_name': 'Örnek Görevli',
+    'contact_name': 'Örnek Afetzede',
+    'contact_phone': '05000000000',
+    'items': [
+      {'code': 'WATER', 'name': 'Su', 'quantity': 10, 'unit': 'şişe'},
+    ],
+  };
+
+  for (final mine in [false, true]) {
+    testWidgets('talep kartı doğru kaydı açar ve listeyi korur (mine: $mine)', (
+      tester,
+    ) async {
+      final feed = mine ? '/requests/mine' : '/requests/open';
+      final baseId = mine ? 100 : 200;
+      api.feeds[feed] = [
+        for (var index = 0; index < 20; index++)
+          {
+            ...requestDetailFixture(baseId + index),
+            'address': 'Liste adresi ${baseId + index}',
+          },
+      ];
+      final id = baseId + 6;
+      final path = '/requests/$id';
+      api.feeds[path] = requestDetailFixture(id);
+      await start(tester, stored: true);
+      await tapTab(tester, 'Talepler');
+      if (mine) {
+        await tester.tap(find.text('Benim Taleplerim'));
+        await tester.pumpAndSettle();
+      }
+      final list = find.byType(Scrollable);
+      final row = find.text('Liste adresi $id');
+      await tester.scrollUntilVisible(row, 250, scrollable: list);
+      await Scrollable.ensureVisible(tester.element(row), alignment: 0.4);
+      await tester.pumpAndSettle();
+      final offset = tester.state<ScrollableState>(list).position.pixels;
+      expect(offset, greaterThan(0));
+      expect(find.text('Örnek Afetzede'), findsNothing);
+      await tester.tap(row.hitTestable());
+      await tester.pumpAndSettle();
+      expect(api.feedCalls.where((call) => call == path), hasLength(1));
+      expect(find.text('Talep #$id'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(
+        tester.widget<AppBar>(find.byType(AppBar)).backgroundColor,
+        AppPalette.emerald,
+      );
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+            .selected,
+        {mine},
+      );
+      expect(
+        tester.state<ScrollableState>(list).position.pixels,
+        closeTo(offset, 0.1),
+      );
+      expect(row.hitTestable(), findsOneWidget);
+    });
+  }
+
+  for (final (role, destination) in [
+    ('VOLUNTEER', 'Görevleri Gör'),
+    ('ADMIN', 'Çıkış Yap'),
+    ('SIGNED_OUT', 'Giriş Yap'),
+  ]) {
+    testWidgets('$role doğrudan talep detayına erişemez', (tester) async {
+      final stored = role != 'SIGNED_OUT';
+      if (stored) api.role = role;
+      final container = await start(tester, stored: stored);
+      container.read(appRouterProvider).go('/requests/24');
+      await tester.pumpAndSettle();
+      expect(find.text(destination), findsOneWidget);
+      expect(find.byType(RequestDetailScreen), findsNothing);
+      expect(api.feedCalls, isNot(contains('/requests/24')));
+    });
+  }
+
+  testWidgets(
+    'detay yüklenir, hata sonrası yeniden denenir ve çekerek yenilenir',
+    (tester) async {
+      const path = '/requests/24';
+      final pending = Completer<Object>();
+      api.feeds[path] = pending.future;
+      final container = await start(tester, stored: true);
+      container.read(appRouterProvider).go(path);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Talep yükleniyor'), findsOneWidget);
+      pending.complete(503);
+      await tester.pumpAndSettle();
+      expect(find.text('Talep yüklenemedi.'), findsOneWidget);
+
+      api.feeds[path] = requestDetailFixture(24);
+      await tester.tap(find.text('Tekrar Dene'));
+      await tester.pumpAndSettle();
+      expect(find.text('Talep #24'), findsOneWidget);
+      expect(find.text('Aciliyet: Yüksek'), findsOneWidget);
+
+      api.feeds[path] = {...requestDetailFixture(24), 'urgency': 'CRITICAL'};
+      await tester.drag(find.byType(ListView), const Offset(0, 340));
+      await tester.pumpAndSettle();
+      final critical = find.widgetWithText(Chip, 'Aciliyet: Kritik');
+      expect(critical, findsOneWidget);
+      expect(
+        tester.widget<Chip>(critical).backgroundColor,
+        AppStatusTone.critical.background,
+      );
+      expect(api.feedCalls.where((call) => call == path), hasLength(3));
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Açık Talepler'), findsOneWidget);
+    },
+  );
+
+  for (final (status, message) in [
+    (404, 'Talep bulunamadı.'),
+    (403, 'Bu talebi görüntüleme yetkiniz yok.'),
+    (401, 'Giriş Yap'),
+  ]) {
+    testWidgets('talep detayı HTTP $status durumunu işler', (tester) async {
+      const path = '/requests/24';
+      api.feeds[path] = status;
+      final container = await start(tester, stored: true);
+      container.read(appRouterProvider).go(path);
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
+      expect(find.text('Tekrar Dene'), findsNothing);
+      if (status == 401) expect(await storage.read(key: _key), isNull);
+    });
+  }
+
+  testWidgets('harita kaydedilmiş koordinatları salt okunur açar', (
+    tester,
+  ) async {
+    const path = '/requests/24';
+    api.feeds[path] = requestDetailFixture(24);
+    final container = await start(tester, stored: true);
+    container.read(appRouterProvider).go(path);
+    await tester.pumpAndSettle();
+    await tapVisible(tester, 'Haritada Gör');
+    await tester.pumpAndSettle();
+    final map = tester.widget<DeliveryMapScreen>(
+      find.byType(DeliveryMapScreen),
+    );
+    expect(map.readOnly, isTrue);
+    expect(map.initialPoint, const LatLng(38.500001, 27.701234));
+    expect(find.text('Bu Noktayı Onayla'), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(locations.reverseGeocodedPoint, isNull);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Talep #24'), findsOneWidget);
+  });
+
+  for (final (status, delivery, label) in [
+    ('OPEN', null, 'Henüz başlamadı.'),
+    ('PREPARING', 'PREPARING', 'Hazırlanıyor'),
+    ('DELIVERED', 'DELIVERED', 'Teslim edildi'),
+    ('CANCELLED', null, 'İptal nedeni'),
+  ]) {
+    testWidgets('$status durumunda koordinasyon bilgileri anlamlıdır', (
+      tester,
+    ) async {
+      const path = '/requests/24';
+      api.feeds[path] = {
+        ...requestDetailFixture(24),
+        'status': status,
+        'delivery_status': delivery,
+        'latitude': 92,
+        'longitude': status == 'PREPARING' ? 27 : null,
+        'contact_name': null,
+        'contact_phone': null,
+        if (status == 'CANCELLED') 'cancel_reason': 'İhtiyaç karşılandı.',
+        if (status == 'PREPARING') ...{
+          'matched_center_name': 'Yardım Merkezi',
+          'matched_distance_km': 1.45,
+          'volunteer_name': 'Örnek Gönüllü',
+        },
+      };
+      final container = await start(tester, stored: true);
+      container.read(appRouterProvider).go(path);
+      await tester.pumpAndSettle();
+      final map = find.widgetWithText(OutlinedButton, 'Haritada Gör');
+      expect(tester.widget<OutlinedButton>(map).onPressed, isNull);
+      expect(find.textContaining('geçerli bir konum yok'), findsOneWidget);
+      final description = find.text('Açıklama eklenmemiş.');
+      await tester.scrollUntilVisible(description, 170);
+      expect(description, findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Telefon'), 170);
+      final contact = find.widgetWithText(Card, 'İletişim');
+      expect(
+        find.descendant(of: contact, matching: find.text('Belirtilmedi')),
+        findsNWidgets(2),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Talebi oluşturan görevli'),
+        250,
+      );
+      expect(find.text('Örnek Görevli'), findsOneWidget);
+      final coordination = find.widgetWithText(Card, 'Koordinasyon');
+      expect(
+        find.descendant(of: coordination, matching: find.text(label)),
+        findsOneWidget,
+      );
+      final waiting = status == 'OPEN';
+      expect(
+        find.text('Eşleşme bekleniyor.'),
+        waiting ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Henüz belirlenmedi.'),
+        waiting ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Henüz başlamadı.'),
+        waiting ? findsOneWidget : findsNothing,
+      );
+      if (status == 'CANCELLED') {
+        await tester.scrollUntilVisible(find.text('İhtiyaç karşılandı.'), 150);
+        expect(find.text('İhtiyaç karşılandı.'), findsOneWidget);
+      }
+      if (status == 'PREPARING') {
+        expect(find.text('Yardım Merkezi'), findsOneWidget);
+        expect(find.text('1,45 km'), findsOneWidget);
+        expect(find.text('Örnek Gönüllü'), findsOneWidget);
+      }
+    });
+  }
+
+  for (final width in [320.0, 360.0, 412.0]) {
+    testWidgets('$width dp detay metinleri büyük yazıda taşmaz', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 700);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const path = '/requests/24';
+      const address =
+          'Turgutlu ilçesi, Yıldırım Mahallesi, Turan Sokak, dış kapı 7, '
+          'sağlık çadırının yanındaki ikinci giriş, Manisa';
+      const supply = 'Bebek bakımı ve temel hijyen ihtiyaçları destek paketi';
+      api.feeds[path] = {
+        ...requestDetailFixture(24),
+        'address': address,
+        'items': [
+          {
+            'code': 'BABY_SUPPLY',
+            'name': supply,
+            'quantity': 12345,
+            'unit': 'paket',
+          },
+        ],
+      };
+      final container = await start(tester, stored: true);
+      container.read(appRouterProvider).go(path);
+      await tester.pumpAndSettle();
+      expect(find.text(supply), findsOneWidget);
+      expect(find.text('12345 paket'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text(address), 200);
+      expect(find.text(address), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Talebi oluşturan görevli'),
+        240,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

@@ -8,9 +8,14 @@ import '../widgets/work_card.dart';
 import '../work_providers.dart';
 
 class WorkListScreen extends ConsumerStatefulWidget {
-  const WorkListScreen({super.key, required this.isTask});
+  const WorkListScreen({
+    super.key,
+    required this.isTask,
+    this.onRequestSelected,
+  });
 
   final bool isTask;
+  final ValueChanged<int>? onRequestSelected;
 
   @override
   ConsumerState<WorkListScreen> createState() => _WorkListScreenState();
@@ -104,8 +109,18 @@ class _WorkListScreenState extends ConsumerState<WorkListScreen> {
                           AppSpace.xl,
                         ),
                         itemCount: items.length,
-                        itemBuilder: (context, index) =>
-                            WorkCard(item: items[index], isTask: widget.isTask),
+                        itemBuilder: (context, index) {
+                          final item = items[index];
+                          final id = item.requestId;
+                          final onRequestSelected = widget.onRequestSelected;
+                          return WorkCard(
+                            item: item,
+                            isTask: widget.isTask,
+                            onTap: id == null || onRequestSelected == null
+                                ? null
+                                : () => onRequestSelected(id),
+                          );
+                        },
                       ),
               ),
             ),

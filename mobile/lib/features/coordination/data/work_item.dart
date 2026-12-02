@@ -1,9 +1,11 @@
 class RequestedSupply {
   RequestedSupply.fromJson(Map<String, dynamic> json)
-    : name = json['name'] as String,
+    : code = json['code'] as String?,
+      name = json['name'] as String,
       unit = json['unit'] as String?,
       quantity = json['quantity'] as num;
 
+  final String? code;
   final String name;
   final String? unit;
   final num quantity;
@@ -12,7 +14,8 @@ class RequestedSupply {
 /// Shared fields from the request and task read views.
 class WorkItem {
   WorkItem.fromJson(Map<String, dynamic> json)
-    : urgency = json['urgency'] as String,
+    : requestId = (json['id'] ?? json['request_id']) as int?,
+      urgency = json['urgency'] as String,
       status = json['status'] as String?,
       address = json['address'] as String?,
       latitude = json['latitude'] as num?,
@@ -24,6 +27,7 @@ class WorkItem {
           RequestedSupply.fromJson(item as Map<String, dynamic>),
       ];
 
+  final int? requestId;
   final String urgency;
   final String? status;
   final String? address;

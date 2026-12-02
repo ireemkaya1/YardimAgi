@@ -7,6 +7,7 @@ import '../features/auth/presentation/auth_controller.dart';
 import '../features/auth/presentation/screens/login_screen.dart';
 import '../features/auth/presentation/screens/session_screen.dart';
 import '../features/coordination/presentation/screens/new_request_screen.dart';
+import '../features/coordination/presentation/screens/request_detail_screen.dart';
 import '../features/coordination/presentation/screens/work_home_screen.dart';
 import '../features/coordination/presentation/screens/work_list_screen.dart';
 import 'role_shell.dart';
@@ -14,12 +15,15 @@ import 'role_shell.dart';
 abstract final class AppRouteNames {
   static const login = 'login';
   static const session = 'session';
+  static const requestDetail = 'requestDetail';
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final refresh = ValueNotifier(0);
+  final rootNavigator = GlobalKey<NavigatorState>();
   ref.listen(authControllerProvider, (_, _) => refresh.value++);
   final router = GoRouter(
+    navigatorKey: rootNavigator,
     initialLocation: '/login',
     refreshListenable: refresh,
     redirect: (context, route) {
@@ -33,6 +37,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         destination = '/login';
       } else if (user.role == UserRole.admin) {
         destination = '/admin';
+      } else if (route.topRoute?.name == AppRouteNames.requestDetail) {
+        final id = int.tryParse(route.pathParameters['requestId'] ?? '');
+        destination = user.role != UserRole.attendant
+            ? RoleTab.home.path
+            : id == null || id < 1
+            ? RoleTab.requests.path
+            : path;
       } else {
         final tabs = RoleTab.forRole(user.role);
         destination = tabs.any((tab) => tab.path == path)
@@ -63,7 +74,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           if (user == null) return const SizedBox.shrink();
           return RoleShell(
             tabs: RoleTab.forRole(user.role),
-            path: state.uri.path,
+            path: state.topRoute?.name == AppRouteNames.requestDetail
+                ? RoleTab.requests.path
+                : state.uri.path,
             child: child,
           );
         },
@@ -74,11 +87,28 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               name: tab.name,
               builder: (context, state) => switch (tab) {
                 RoleTab.home => const WorkHomeScreen(),
-                RoleTab.requests => const WorkListScreen(isTask: false),
+                RoleTab.requests => WorkListScreen(
+                  isTask: false,
+                  onRequestSelected: (id) => context.pushNamed<void>(
+                    AppRouteNames.requestDetail,
+                    pathParameters: {'requestId': '$id'},
+                  ),
+                ),
                 RoleTab.tasks => const WorkListScreen(isTask: true),
                 RoleTab.profile => const SessionScreen(),
                 RoleTab.newRequest => const NewRequestScreen(),
               },
+              routes: [
+                if (tab == RoleTab.requests)
+                  GoRoute(
+                    parentNavigatorKey: rootNavigator,
+                    path: ':requestId',
+                    name: AppRouteNames.requestDetail,
+                    builder: (context, state) => RequestDetailScreen(
+                      requestId: int.parse(state.pathParameters['requestId']!),
+                    ),
+                  ),
+              ],
             ),
         ],
       ),
