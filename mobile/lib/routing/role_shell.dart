@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/auth/domain/auth_user.dart';
@@ -45,20 +46,32 @@ class RoleShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final index = tabs.indexWhere((tab) => tab.path == path);
     if (index < 0) return const SizedBox.shrink();
-    return Scaffold(
-      appBar: AppBar(title: Text(tabs[index].label)),
-      body: SafeArea(bottom: false, child: child),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: index,
-        onDestinationSelected: (index) => context.go(tabs[index].path),
-        destinations: [
-          for (final tab in tabs)
-            NavigationDestination(
-              icon: Icon(tab.icon),
-              selectedIcon: Icon(tab.selectedIcon),
-              label: tab.label,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        body: SafeArea(bottom: false, child: child),
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Divider(height: 1),
+            NavigationBar(
+              selectedIndex: index,
+              onDestinationSelected: (index) => context.go(tabs[index].path),
+              destinations: [
+                for (final tab in tabs)
+                  NavigationDestination(
+                    icon: Icon(tab.icon),
+                    selectedIcon: Icon(tab.selectedIcon),
+                    label: tab.label,
+                  ),
+              ],
             ),
-        ],
+          ],
+        ),
       ),
     );
   }

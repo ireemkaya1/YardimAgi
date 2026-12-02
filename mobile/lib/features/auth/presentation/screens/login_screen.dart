@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/app_surfaces.dart';
 import '../auth_controller.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -63,144 +65,128 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
     final loading = auth.status == AuthStatus.loading;
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
+    final type = Theme.of(context).textTheme;
     return Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
-          builder: (context, constraints) {
-            final horizontalPadding = constraints.maxWidth < 600 ? 24.0 : 40.0;
-
-            return SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: EdgeInsets.symmetric(
-                horizontal: horizontalPadding,
-                vertical: 32,
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: (constraints.maxHeight - 64).clamp(
-                    0.0,
-                    double.infinity,
-                  ),
+          builder: (context, constraints) => SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.page,
+              vertical: AppSpace.xl,
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: (constraints.maxHeight - AppSpace.xl * 2).clamp(
+                  0.0,
+                  double.infinity,
                 ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 440),
-                    child: Form(
-                      key: _formKey,
-                      child: AutofillGroup(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Align(
-                              child: Container(
-                                width: 72,
-                                height: 72,
-                                decoration: BoxDecoration(
-                                  color: colorScheme.primaryContainer,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  Icons.volunteer_activism_rounded,
-                                  size: 36,
-                                  color: colorScheme.onPrimaryContainer,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 24),
-                            Text(
-                              'YardımAğı',
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.headlineMedium?.copyWith(
-                                color: colorScheme.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Afet anlarında yardımlaşmayı güvenli ve hızlı bir şekilde koordine edin.',
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                                height: 1.45,
-                              ),
-                            ),
-                            const SizedBox(height: 36),
-                            TextFormField(
-                              controller: _emailController,
-                              keyboardType: TextInputType.emailAddress,
-                              textInputAction: TextInputAction.next,
-                              autofillHints: const [AutofillHints.email],
-                              autocorrect: false,
-                              validator: _validateEmail,
-                              decoration: const InputDecoration(
-                                labelText: 'E-posta',
-                                hintText: 'ornek@eposta.com',
-                                prefixIcon: Icon(Icons.email_outlined),
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 18),
-                            TextFormField(
-                              controller: _passwordController,
-                              obscureText: !_isPasswordVisible,
-                              textInputAction: TextInputAction.done,
-                              autofillHints: const [AutofillHints.password],
-                              validator: _validatePassword,
-                              onFieldSubmitted: (_) => _submit(),
-                              decoration: InputDecoration(
-                                labelText: 'Şifre',
-                                prefixIcon: const Icon(Icons.lock_outline),
-                                border: const OutlineInputBorder(),
-                                suffixIcon: IconButton(
-                                  tooltip: _isPasswordVisible
-                                      ? 'Şifreyi gizle'
-                                      : 'Şifreyi göster',
-                                  onPressed: () {
-                                    setState(() {
-                                      _isPasswordVisible = !_isPasswordVisible;
-                                    });
-                                  },
-                                  icon: Icon(
-                                    _isPasswordVisible
-                                        ? Icons.visibility_off_outlined
-                                        : Icons.visibility_outlined,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 28),
-                            if (auth.message case final message?) ...[
-                              Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  message,
-                                  style: TextStyle(color: colorScheme.error),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-                            SizedBox(
-                              height: 52,
-                              child: FilledButton(
-                                onPressed: loading ? null : _submit,
-                                child: loading
-                                    ? const Text('Giriş yapılıyor…')
-                                    : const Text('Giriş Yap'),
-                              ),
-                            ),
-                          ],
+              ),
+              child: Center(
+                child: AppContent(
+                  maxWidth: 440,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const AppBrand(),
+                      const SizedBox(height: AppSpace.xl),
+                      Text(
+                        'Hesabınıza giriş yapın',
+                        style: type.headlineMedium,
+                      ),
+                      const SizedBox(height: AppSpace.sm),
+                      Text(
+                        'Yardım taleplerini ve saha görevlerini hesabınızdan takip edin.',
+                        style: type.bodyMedium?.copyWith(
+                          color: AppPalette.muted,
                         ),
                       ),
-                    ),
+                      const SizedBox(height: AppSpace.xl),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpace.page),
+                          child: Form(
+                            key: _formKey,
+                            child: AutofillGroup(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  TextFormField(
+                                    controller: _emailController,
+                                    keyboardType: TextInputType.emailAddress,
+                                    textInputAction: TextInputAction.next,
+                                    autofillHints: const [AutofillHints.email],
+                                    autocorrect: false,
+                                    validator: _validateEmail,
+                                    decoration: const InputDecoration(
+                                      labelText: 'E-posta',
+                                      prefixIcon: Icon(
+                                        Icons.mail_outline_rounded,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpace.lg),
+                                  TextFormField(
+                                    controller: _passwordController,
+                                    obscureText: !_isPasswordVisible,
+                                    textInputAction: TextInputAction.done,
+                                    autofillHints: const [
+                                      AutofillHints.password,
+                                    ],
+                                    validator: _validatePassword,
+                                    onFieldSubmitted: (_) => _submit(),
+                                    decoration: InputDecoration(
+                                      labelText: 'Şifre',
+                                      prefixIcon: const Icon(
+                                        Icons.lock_outline_rounded,
+                                      ),
+                                      suffixIcon: IconButton(
+                                        tooltip: _isPasswordVisible
+                                            ? 'Şifreyi gizle'
+                                            : 'Şifreyi göster',
+                                        onPressed: () {
+                                          setState(() {
+                                            _isPasswordVisible =
+                                                !_isPasswordVisible;
+                                          });
+                                        },
+                                        icon: Icon(
+                                          _isPasswordVisible
+                                              ? Icons.visibility_off_outlined
+                                              : Icons.visibility_outlined,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (auth.message case final message?) ...[
+                                    const SizedBox(height: AppSpace.lg),
+                                    AppNotice(
+                                      message,
+                                      icon: Icons.error_outline_rounded,
+                                      tone: AppStatusTone.critical,
+                                    ),
+                                  ],
+                                  const SizedBox(height: AppSpace.xl),
+                                  FilledButton(
+                                    onPressed: loading ? null : _submit,
+                                    child: Text(
+                                      loading
+                                          ? 'Giriş yapılıyor…'
+                                          : 'Giriş Yap',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-            );
-          },
+            ),
+          ),
         ),
       ),
     );
