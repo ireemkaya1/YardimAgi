@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 
 import '../../auth/domain/auth_user.dart';
 import 'work_item.dart';
+import 'request_creation.dart';
 
 enum WorkFeed {
   openRequests('/requests/open', UserRole.attendant),
@@ -19,6 +20,28 @@ class WorkRepository {
   const WorkRepository(this._api);
 
   final Dio _api;
+
+  Future<List<AidCategory>> categories(CancelToken cancellation) async {
+    final response = await _api.get<List<dynamic>>(
+      '/categories',
+      cancelToken: cancellation,
+    );
+    final categories = {
+      for (final row in response.data!)
+        (row as Map<String, dynamic>)['code'] as String: AidCategory.fromJson(
+          row,
+        ),
+    };
+    return categories.values.toList();
+  }
+
+  Future<int> createRequest(RequestDraft draft) async {
+    final response = await _api.post<Map<String, dynamic>>(
+      '/requests',
+      data: draft.toJson(),
+    );
+    return response.data!['request_id'] as int;
+  }
 
   Future<List<WorkItem>> load(WorkFeed feed, CancelToken cancellation) async {
     final response = await _api.get<List<dynamic>>(

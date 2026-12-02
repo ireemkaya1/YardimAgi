@@ -6,6 +6,7 @@ import '../features/auth/domain/auth_user.dart';
 import '../features/auth/presentation/auth_controller.dart';
 import '../features/auth/presentation/screens/login_screen.dart';
 import '../features/auth/presentation/screens/session_screen.dart';
+import '../features/coordination/presentation/screens/new_request_screen.dart';
 import '../features/coordination/presentation/screens/work_home_screen.dart';
 import '../features/coordination/presentation/screens/work_list_screen.dart';
 import 'role_shell.dart';
@@ -76,15 +77,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 RoleTab.requests => const WorkListScreen(isTask: false),
                 RoleTab.tasks => const WorkListScreen(isTask: true),
                 RoleTab.profile => const SessionScreen(),
-                RoleTab.newRequest => const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text(
-                      'Yeni talep oluşturma yakında kullanıma açılacak.',
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ),
+                RoleTab.newRequest => const NewRequestScreen(),
               },
             ),
         ],
