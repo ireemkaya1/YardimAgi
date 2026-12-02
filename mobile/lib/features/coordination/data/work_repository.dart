@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../../auth/domain/auth_user.dart';
+import 'request_detail.dart';
 import 'work_item.dart';
 import 'request_creation.dart';
 
@@ -41,6 +42,14 @@ class WorkRepository {
       data: draft.toJson(),
     );
     return response.data!['request_id'] as int;
+  }
+
+  Future<RequestDetail> requestDetail(int id, CancelToken cancellation) async {
+    final response = await _api.get<Map<String, dynamic>>(
+      '/requests/$id',
+      cancelToken: cancellation,
+    );
+    return RequestDetail.fromJson(response.data!);
   }
 
   Future<List<WorkItem>> load(WorkFeed feed, CancelToken cancellation) async {
