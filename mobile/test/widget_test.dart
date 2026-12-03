@@ -13,11 +13,13 @@ import 'package:latlong2/latlong.dart';
 import 'package:yardim_agi/core/theme/app_theme.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_locations.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_address.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/attendant_home_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_map_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_list_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/request_list_filters.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/request_filters_sheet.dart';
+import 'package:yardim_agi/features/coordination/presentation/widgets/dashboard_request_group.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/quantity_selector.dart';
 import 'package:yardim_agi/features/auth/presentation/auth_controller.dart';
 import 'package:yardim_agi/main.dart';
@@ -70,6 +72,7 @@ class _Api implements HttpClientAdapter {
   int loginCount = 0;
   int profileCount = 0;
   String role = 'ATTENDANT';
+  String profileName = 'Ayşe Yılmaz';
   bool centerless = false;
   final submissions = <Object?>[];
   Object creationResponse = {'request_id': 42};
@@ -128,7 +131,7 @@ class _Api implements HttpClientAdapter {
         ? json(401, {'detail': 'Unauthorized'})
         : json(200, {
             'id': 1,
-            'full_name': 'Ayşe Yılmaz',
+            'full_name': profileName,
             'email': 'ornek@eposta.com',
             'role': role,
             if (!centerless) ...{
@@ -150,6 +153,8 @@ void main() {
   final openRequestsTab = find.byKey(const ValueKey(WorkFeed.openRequests));
   final myRequestsTab = find.byKey(const ValueKey(WorkFeed.myRequests));
   final requestSearch = find.byKey(const ValueKey('request-search'));
+  Finder summaryCard(RequestListShortcut shortcut) =>
+      find.byKey(ValueKey(shortcut));
   final requestScroll = find
       .descendant(
         of: find.byType(CustomScrollView),
@@ -160,6 +165,7 @@ void main() {
   Future<ProviderContainer> start(
     WidgetTester tester, {
     bool stored = false,
+    bool settle = true,
   }) async {
     FlutterSecureStorage.setMockInitialValues(stored ? {_key: api.token} : {});
     final container = ProviderContainer(
@@ -173,7 +179,7 @@ void main() {
         child: const YardimAgiApp(),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
     return container;
   }
 
@@ -203,6 +209,7 @@ void main() {
     expect(find.text('YardımAğı'), findsOneWidget);
     expect(find.byType(TextFormField), findsNWidgets(2));
     await submit(tester);
+    await tapTab(tester, 'Profil');
     expect(find.text('Ayşe Yılmaz'), findsOneWidget);
     expect(find.text('Merkez: Dayanışma Merkezi'), findsOneWidget);
     expect(await storage.read(key: _key), api.token);
@@ -338,7 +345,7 @@ void main() {
 
   testWidgets('kayıtlı oturum açılışta doğrulanır', (tester) async {
     await start(tester, stored: true);
-    expect(find.text('Ayşe Yılmaz'), findsOneWidget);
+    expect(find.byType(AttendantHomeScreen), findsOneWidget);
     expect(api.profileCount, 1);
     expect(api.loginCount, 0);
   });
@@ -400,7 +407,13 @@ void main() {
       },
     ];
     final container = await start(tester, stored: true);
-    expect(find.text('1 listelenen talep'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: summaryCard(RequestListShortcut.open),
+        matching: find.text('1'),
+      ),
+      findsOneWidget,
+    );
     expect(
       find.widgetWithText(NavigationDestination, 'Görevler'),
       findsNothing,
@@ -418,7 +431,7 @@ void main() {
     expect(api.feedCalls, contains('/requests/mine'));
     container.read(appRouterProvider).go('/tasks');
     await tester.pumpAndSettle();
-    expect(find.text('Talepleri Gör'), findsOneWidget);
+    expect(find.byType(AttendantHomeScreen), findsOneWidget);
     expect(
       api.feedCalls,
       everyElement(anyOf('/categories', startsWith('/requests/'))),
@@ -480,8 +493,12 @@ void main() {
     (tester) async {
       final response = Completer<Object>();
       api.feeds['/requests/mine'] = response.future;
-      await start(tester, stored: true);
-      await tapTab(tester, 'Talepler');
+      await start(tester, stored: true, settle: false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Talepler'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(myRequestsTab);
       await tester.pump();
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -521,6 +538,7 @@ void main() {
         expect(find.byType(AppBar), findsNothing, reason: tab);
 
         final firstContent = switch (tab) {
+          'Ana Sayfa' when role == 'ATTENDANT' => find.text('Hoş geldiniz'),
           'Talepler' => openRequestsTab,
           'Görevler' => find.byType(SegmentedButton<bool>),
           'Yeni Talep' => find.byWidgetPredicate(
@@ -544,7 +562,7 @@ void main() {
   }
 
   testWidgets(
-    'talep sekmeleri zümrüt durum çubuğunun hemen altında başlar',
+    'ana sekmeler geçişlerde Yeni Talep zeminini ve koyu durum simgelerini kullanır',
     (tester) async {
       final inset = defaultTargetPlatform == TargetPlatform.iOS ? 59.0 : 24.0;
       tester.view.devicePixelRatio = 1;
@@ -552,45 +570,32 @@ void main() {
       tester.view.viewPadding = tester.view.padding;
       addTearDown(tester.view.reset);
       await start(tester, stored: true);
-      await tapTab(tester, 'Talepler');
 
-      final screen = find.byType(RequestListScreen);
-      final statusBackground = find.ancestor(
-        of: screen,
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is ColoredBox &&
-              widget.color == RequestListScreen.headerColor,
-        ),
-      );
-      final style = tester
-          .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
-            find.ancestor(
-              of: screen,
-              matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
-            ),
-          )
-          .value;
-      final surface = find.ancestor(
-        of: openRequestsTab,
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is DecoratedBox &&
-              widget.decoration is BoxDecoration &&
-              (widget.decoration as BoxDecoration).borderRadius ==
-                  const BorderRadius.vertical(top: Radius.circular(26)),
-        ),
-      );
-      expect(tester.getTopLeft(statusBackground).dy, 0);
-      expect(style.statusBarColor, Colors.transparent);
-      expect(style.statusBarIconBrightness, Brightness.light);
-      expect(style.statusBarBrightness, Brightness.dark);
-      expect(tester.getTopLeft(surface).dy, inset);
+      for (final tab in ['Yeni Talep', 'Ana Sayfa', 'Profil', 'Talepler']) {
+        await tapTab(tester, tab);
+        final scaffoldFinder = find.byType(Scaffold);
+        final scaffold = tester.widget<Scaffold>(scaffoldFinder);
+        final background =
+            scaffold.backgroundColor ??
+            Theme.of(tester.element(scaffoldFinder)).scaffoldBackgroundColor;
+        final style = tester
+            .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+              find.ancestor(
+                of: scaffoldFinder,
+                matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+              ),
+            )
+            .value;
+        expect(tester.getTopLeft(scaffoldFinder).dy, 0, reason: tab);
+        expect(scaffold.body, isA<SafeArea>(), reason: tab);
+        expect(background, AppPalette.canvas, reason: tab);
+        expect(style.statusBarColor, Colors.transparent, reason: tab);
+        expect(style.statusBarIconBrightness, Brightness.dark, reason: tab);
+        expect(style.statusBarBrightness, Brightness.light, reason: tab);
+      }
+
       expect(tester.getTopLeft(openRequestsTab).dy, inset + AppSpace.lg);
-      expect(
-        find.text('Talepler'),
-        findsOneWidget,
-      ); // Only the navigation label.
+      expect(find.text('Talepler'), findsOneWidget);
       expect(
         find.text('Yardım taleplerini görüntüleyin ve durumlarını takip edin.'),
         findsNothing,
@@ -1484,6 +1489,7 @@ void main() {
           'address': 'Teslimat noktası',
         },
       ];
+      api.feeds['/requests/mine'] = api.feeds['/requests/open']!;
       pending.complete({'request_id': 42});
       await tester.pumpAndSettle();
       expect(find.text('Talep oluşturuldu. Talep no: 42'), findsOneWidget);
@@ -1493,6 +1499,15 @@ void main() {
         api.feedCalls.skip(baseline),
         containsAll(['/requests/open', '/requests/mine']),
       );
+      await tapTab(tester, 'Ana Sayfa');
+      expect(
+        find.descendant(
+          of: summaryCard(RequestListShortcut.personal),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('#TA-42'), findsOneWidget);
     },
   );
 
@@ -1521,6 +1536,336 @@ void main() {
     await tester.ensureVisible(control);
     await tester.tap(control);
     await tester.pumpAndSettle();
+  }
+
+  final dashboard = find.byType(AttendantHomeScreen);
+
+  Finder dashboardGroup(String title) =>
+      find.widgetWithText(DashboardRequestGroup, title);
+
+  Finder inDashboard(Finder finder) =>
+      find.descendant(of: dashboard, matching: finder);
+
+  void expectSummary(RequestListShortcut shortcut, String count) {
+    expect(
+      find.descendant(of: summaryCard(shortcut), matching: find.text(count)),
+      findsOneWidget,
+    );
+  }
+
+  Map<String, Object?> dashboardRequest(
+    int id,
+    String status,
+    String urgency,
+    int day,
+  ) => {
+    ...requestDetailFixture(id),
+    'address': 'Teslimat bölgesi $id',
+    'status': status,
+    'urgency': urgency,
+    'created_at': DateTime.utc(2026, 2, day, 8).toIso8601String(),
+  };
+
+  testWidgets(
+    'görevli ana sayfası dört sayacı ve ikişer aktif talebi gösterir',
+    (tester) async {
+      api.centerless = true;
+      api.feeds['/requests/open'] = [
+        dashboardRequest(41, 'OPEN', 'CRITICAL', 3),
+        dashboardRequest(42, 'MATCHED', 'CRITICAL', 2),
+        dashboardRequest(43, 'MATCHED', 'HIGH', 1),
+        dashboardRequest(44, 'DELIVERED', 'HIGH', 4),
+        dashboardRequest(45, 'OPEN', 'MEDIUM', 5),
+        dashboardRequest(46, 'CANCELLED', 'CRITICAL', 1),
+      ];
+      api.feeds['/requests/mine'] = [
+        dashboardRequest(51, 'MATCHED', 'HIGH', 1),
+        dashboardRequest(53, 'ASSIGNED', 'MEDIUM', 5),
+        dashboardRequest(52, 'PREPARING', 'LOW', 2),
+        dashboardRequest(55, 'DELIVERED', 'CRITICAL', 7),
+        dashboardRequest(54, 'CANCELLED', 'HIGH', 6),
+      ];
+      await start(tester, stored: true);
+      expectSummary(RequestListShortcut.open, '4');
+      expectSummary(RequestListShortcut.critical, '2');
+      expectSummary(RequestListShortcut.personal, '3');
+      expectSummary(RequestListShortcut.matched, '2');
+      final greeting = inDashboard(find.text('Hoş geldiniz'));
+      final name = inDashboard(find.text('Ayşe Yılmaz'));
+      expect(greeting, findsOneWidget);
+      expect(name, findsOneWidget);
+      expect(
+        tester.getTopLeft(greeting).dy,
+        lessThan(tester.getTopLeft(name).dy),
+      );
+      expect(
+        tester.getTopLeft(name).dy,
+        lessThan(tester.getTopLeft(summaryCard(RequestListShortcut.open)).dy),
+      );
+      expect(
+        inDashboard(
+          find.byWidgetPredicate(
+            (widget) => widget.key is ValueKey<RequestListShortcut>,
+          ),
+        ),
+        findsNWidgets(4),
+      );
+      expect(
+        inDashboard(find.text('Afet Çantanızı Hazır Tutun')),
+        findsNothing,
+      );
+      expect(inDashboard(find.textContaining('Merkez:')), findsNothing);
+      expect(inDashboard(find.text('Örnek Afetzede')), findsNothing);
+      final priority = dashboardGroup('Öncelikli Talepler');
+      final recent = dashboardGroup('Son Oluşturduğum Talepler');
+      expect(
+        tester
+            .widget<DashboardRequestGroup>(priority)
+            .requests
+            .requireValue
+            .take(2)
+            .map((item) => item.requestId),
+        [42, 41],
+      );
+      expect(
+        tester
+            .widget<DashboardRequestGroup>(recent)
+            .requests
+            .requireValue
+            .take(2)
+            .map((item) => item.requestId),
+        [53, 52],
+      );
+      expect(find.text('#TA-43'), findsNothing);
+      expect(find.text('#TA-51'), findsNothing);
+      expect(find.text('#TA-55'), findsNothing);
+      expect(find.text('Atandı'), findsOneWidget);
+      expect(
+        api.feedCalls,
+        unorderedEquals(['/requests/open', '/requests/mine']),
+      );
+    },
+  );
+
+  testWidgets('oturumdaki ad boşsa karşılama yalnızca selamı gösterir', (
+    tester,
+  ) async {
+    api.profileName = '   ';
+    await start(tester, stored: true);
+    expect(inDashboard(find.text('Hoş geldiniz')), findsOneWidget);
+    expect(inDashboard(find.text('')), findsNothing);
+    expect(inDashboard(find.text('   ')), findsNothing);
+  });
+
+  testWidgets(
+    'ana sayfa kısayolları mevcut listeyi temiz arama ve doğru süzgeçle açar',
+    (tester) async {
+      api.feeds['/requests/open'] = [
+        dashboardRequest(61, 'OPEN', 'CRITICAL', 3),
+        dashboardRequest(62, 'MATCHED', 'HIGH', 2),
+      ];
+      api.feeds['/requests/mine'] = [
+        dashboardRequest(71, 'PREPARING', 'MEDIUM', 3),
+        dashboardRequest(72, 'CANCELLED', 'LOW', 4),
+        dashboardRequest(73, 'DELIVERED', 'LOW', 5),
+      ];
+      await start(tester, stored: true);
+      await tapTab(tester, 'Talepler');
+      await tester.enterText(requestSearch, 'eski arama');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Talep filtreleri'));
+      await tester.pumpAndSettle();
+      await tapRequestFilter(tester, 'Düşük');
+      await tapRequestFilter(tester, 'Filtreleri Uygula');
+
+      for (final (shortcut, ids) in [
+        (RequestListShortcut.critical, [61]),
+        (RequestListShortcut.matched, [62]),
+        (RequestListShortcut.personal, [71]),
+        (RequestListShortcut.open, [61, 62]),
+      ]) {
+        await tapTab(tester, 'Ana Sayfa');
+        await tester.tap(summaryCard(shortcut));
+        await tester.pumpAndSettle();
+        expect(find.byType(RequestListScreen), findsOneWidget);
+        expect(
+          tester.widget<TextField>(requestSearch).controller?.text,
+          isEmpty,
+        );
+        for (final id in [61, 62, 71, 72, 73]) {
+          expect(
+            find.text('#TA-$id'),
+            ids.contains(id) ? findsOneWidget : findsNothing,
+          );
+        }
+        if (shortcut == RequestListShortcut.personal) {
+          await tester.tap(
+            find.byTooltip('Talep filtreleri, etkin filtreler var'),
+          );
+          await tester.pumpAndSettle();
+          await tapRequestFilter(tester, 'Teslim edildi');
+          await tapRequestFilter(tester, 'Filtreleri Uygula');
+          expect(find.text('#TA-73'), findsOneWidget);
+          expect(find.text('#TA-71'), findsNothing);
+        }
+      }
+
+      for (final (title, visibleId) in [
+        ('Öncelikli Talepler', 61),
+        ('Son Oluşturduğum Talepler', 71),
+      ]) {
+        await tapTab(tester, 'Ana Sayfa');
+        final action = find.descendant(
+          of: dashboardGroup(title),
+          matching: find.widgetWithText(TextButton, 'Tümünü Gör'),
+        );
+        await tester.ensureVisible(action);
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(find.text('#TA-$visibleId'), findsOneWidget);
+      }
+    },
+  );
+
+  testWidgets('ana sayfadaki iki talep bölümü kaydın mevcut detayını açar', (
+    tester,
+  ) async {
+    api.feeds['/requests/open'] = [dashboardRequest(81, 'OPEN', 'CRITICAL', 2)];
+    api.feeds['/requests/mine'] = [dashboardRequest(82, 'ASSIGNED', 'HIGH', 4)];
+    for (final id in [81, 82]) {
+      api.feeds['/requests/$id'] = requestDetailFixture(id);
+    }
+    await start(tester, stored: true);
+    for (final id in [81, 82]) {
+      await tapVisible(tester, '#TA-$id');
+      await tester.pumpAndSettle();
+      expect(find.text('Talep #$id'), findsOneWidget);
+      expect(find.byType(NavigationBar), findsNothing);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(dashboard, findsOneWidget);
+    }
+  });
+
+  testWidgets(
+    'ana sayfa bekleme, boş, hata, yeniden deneme ve çekerek yenileme durumlarını işler',
+    (tester) async {
+      final pending = Completer<Object>();
+      api.feeds['/requests/open'] = pending.future;
+      api.feeds['/requests/mine'] = 503;
+      await start(tester, stored: true, settle: false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        find.descendant(
+          of: dashboardGroup('Öncelikli Talepler'),
+          matching: find.text('Talepler yükleniyor'),
+        ),
+        findsOneWidget,
+      );
+      pending.complete([]);
+      await tester.pumpAndSettle();
+      expectSummary(RequestListShortcut.personal, '—');
+      expect(inDashboard(find.text('Talepler yüklenemedi.')), findsOneWidget);
+      expect(
+        inDashboard(find.text('Öncelikli talep bulunmuyor.')),
+        findsOneWidget,
+      );
+      expectSummary(RequestListShortcut.open, '0');
+      api.feeds['/requests/mine'] = [];
+      await tapVisible(tester, 'Tekrar Dene');
+      await tester.pumpAndSettle();
+      expect(
+        inDashboard(find.text('Aktif kişisel talep bulunmuyor.')),
+        findsOneWidget,
+      );
+      api.feeds['/requests/open'] = [
+        for (var index = 0; index < 50; index++)
+          dashboardRequest(100 + index, 'OPEN', 'HIGH', 1),
+      ];
+      api.feeds['/requests/mine'] = [dashboardRequest(98, 'OPEN', 'MEDIUM', 1)];
+      final scroll = inDashboard(find.byType(Scrollable));
+      tester.state<ScrollableState>(scroll).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      final callsBeforeRefresh = api.feedCalls.length;
+      await tester.drag(
+        inDashboard(find.byType(ListView)),
+        const Offset(0, 350),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        api.feedCalls.skip(callsBeforeRefresh),
+        unorderedEquals(['/requests/open', '/requests/mine']),
+      );
+      expectSummary(RequestListShortcut.open, '50');
+      expectSummary(RequestListShortcut.personal, '1');
+      expect(find.textContaining('liste başına en fazla 50'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'görevli ana sayfası güvenli alan altında düz yüzeyle başlar',
+    (tester) async {
+      final inset = defaultTargetPlatform == TargetPlatform.iOS ? 59.0 : 24.0;
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = FakeViewPadding(top: inset);
+      tester.view.viewPadding = tester.view.padding;
+      addTearDown(tester.view.reset);
+      await start(tester, stored: true);
+      final surface = inDashboard(find.byType(ListView));
+      expect(tester.getTopLeft(surface).dy, inset);
+      expect(
+        find.ancestor(of: surface, matching: find.byType(ClipRRect)),
+        findsNothing,
+      );
+      expect(
+        tester.getTopLeft(inDashboard(find.text('Hoş geldiniz'))).dy,
+        inset + AppSpace.lg,
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  for (final width in [320.0, 360.0, 412.0]) {
+    testWidgets('$width dp ana sayfada iki sütun ve büyük metin erişilebilir', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      api.feeds['/requests/open'] = [
+        {
+          ...dashboardRequest(61, 'OPEN', 'HIGH', 1),
+          'address':
+              'Yıldırım Mahallesi, Turan Sokak, sağlık çadırının ikinci girişi',
+        },
+      ];
+      await start(tester, stored: true);
+      final left = tester.getTopLeft(summaryCard(RequestListShortcut.open));
+      final right = tester.getTopLeft(
+        summaryCard(RequestListShortcut.critical),
+      );
+      expect(left.dy, right.dy);
+      expect(left.dx, lessThan(right.dx));
+      final list = find.descendant(
+        of: dashboard,
+        matching: find.byType(Scrollable),
+      );
+      final recent = find.text('Son Oluşturduğum Talepler');
+      await tester.scrollUntilVisible(recent, 220, scrollable: list);
+      await tester.pumpAndSettle();
+      expect(recent.hitTestable(), findsOneWidget);
+      final position = tester.state<ScrollableState>(list).position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(find.text('Afet Çantanızı Hazır Tutun'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets(

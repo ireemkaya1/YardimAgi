@@ -1,6 +1,7 @@
 import '../data/request_creation.dart';
 import '../data/request_detail.dart';
 import '../data/work_item.dart';
+import '../data/work_repository.dart';
 
 enum RequestOrder {
   urgency('Aciliyete göre'),
@@ -12,19 +13,44 @@ enum RequestOrder {
   final String label;
 }
 
+enum RequestListShortcut {
+  open,
+  critical,
+  personal,
+  matched;
+
+  WorkFeed get feed =>
+      this == personal ? WorkFeed.myRequests : WorkFeed.openRequests;
+
+  RequestListFilters get filters => switch (this) {
+    open => const RequestListFilters(),
+    critical => const RequestListFilters(urgency: RequestUrgency.critical),
+    personal => const RequestListFilters(
+      activeOnly: true,
+      order: RequestOrder.newest,
+    ),
+    matched => const RequestListFilters(status: RequestStatus.matched),
+  };
+}
+
 class RequestListFilters {
   const RequestListFilters({
     this.urgency,
     this.status,
     this.order = RequestOrder.urgency,
+    this.activeOnly = false,
   });
 
   final RequestUrgency? urgency;
   final RequestStatus? status;
   final RequestOrder order;
+  final bool activeOnly;
 
   bool get isDefault =>
-      urgency == null && status == null && order == RequestOrder.urgency;
+      urgency == null &&
+      status == null &&
+      order == RequestOrder.urgency &&
+      !activeOnly;
 
   List<WorkItem> apply(List<WorkItem> items, {required String query}) {
     final search = _foldTurkish(query);
@@ -32,9 +58,11 @@ class RequestListFilters {
     final urgencyCode = urgency?.code;
     final matches = items.indexed.where((entry) {
       final (_, item) = entry;
-      final matchesStatus = statusCode == null
-          ? item.status != RequestStatus.delivered.code
-          : item.status == statusCode;
+      final matchesStatus = statusCode != null
+          ? item.status == statusCode
+          : activeOnly
+          ? isActiveRequest(item)
+          : item.status != RequestStatus.delivered.code;
       return matchesStatus &&
           (urgencyCode == null || item.urgency == urgencyCode) &&
           (search.isEmpty ||
@@ -66,6 +94,16 @@ class RequestListFilters {
     return [for (final (_, item) in matches) item];
   }
 }
+
+bool isActiveRequest(WorkItem item) =>
+    switch (RequestStatus.fromCode(item.status)) {
+      RequestStatus.open ||
+      RequestStatus.matched ||
+      RequestStatus.assigned ||
+      RequestStatus.preparing ||
+      RequestStatus.inTransit => true,
+      _ => false,
+    };
 
 final _urgencyRanks = {
   for (final urgency in RequestUrgency.values) urgency.code: urgency.index,

@@ -24,11 +24,13 @@ class _RequestFiltersSheetState extends State<RequestFiltersSheet> {
   late RequestUrgency? _urgency = widget.filters.urgency;
   late RequestStatus? _status = widget.filters.status;
   late RequestOrder _order = widget.filters.order;
+  late bool _activeOnly = widget.filters.activeOnly;
 
   void _clear() => setState(() {
     _urgency = null;
     _status = null;
     _order = RequestOrder.urgency;
+    _activeOnly = false;
   });
 
   @override
@@ -172,6 +174,7 @@ class _RequestFiltersSheetState extends State<RequestFiltersSheet> {
                         urgency: _urgency,
                         status: _status,
                         order: _order,
+                        activeOnly: _activeOnly,
                       ),
                     ),
                     style: FilledButton.styleFrom(
