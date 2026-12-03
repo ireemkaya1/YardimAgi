@@ -6,6 +6,8 @@ import '../features/auth/domain/auth_user.dart';
 import '../features/auth/presentation/auth_controller.dart';
 import '../features/auth/presentation/screens/login_screen.dart';
 import '../features/auth/presentation/screens/session_screen.dart';
+import '../features/coordination/presentation/request_list_filters.dart';
+import '../features/coordination/presentation/screens/attendant_home_screen.dart';
 import '../features/coordination/presentation/screens/new_request_screen.dart';
 import '../features/coordination/presentation/screens/request_detail_screen.dart';
 import '../features/coordination/presentation/screens/request_list_screen.dart';
@@ -79,9 +81,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           return RoleShell(
             tabs: RoleTab.forRole(user.role),
             path: path,
-            statusBarBackground: path == RoleTab.requests.path
-                ? RequestListScreen.headerColor
-                : null,
             child: child,
           );
         },
@@ -91,13 +90,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               path: tab.path,
               name: tab.name,
               builder: (context, state) => switch (tab) {
-                RoleTab.home => const WorkHomeScreen(),
-                RoleTab.requests => RequestListScreen(
-                  onRequestSelected: (id) => context.pushNamed<void>(
-                    AppRouteNames.requestDetail,
-                    pathParameters: {'requestId': '$id'},
-                  ),
-                ),
+                RoleTab.home =>
+                  ref.read(authControllerProvider).user?.role ==
+                          UserRole.attendant
+                      ? AttendantHomeScreen(
+                          onViewRequests: (shortcut) => context.goNamed(
+                            RoleTab.requests.name,
+                            queryParameters: {'view': shortcut.name},
+                          ),
+                          onOpenRequest: (id) => _openRequest(context, id),
+                        )
+                      : const WorkHomeScreen(),
+                RoleTab.requests => _requestList(context, state),
                 RoleTab.tasks => const WorkListScreen(),
                 RoleTab.profile => const SessionScreen(),
                 RoleTab.newRequest => const NewRequestScreen(),
@@ -124,3 +128,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   });
   return router;
 });
+
+Widget _requestList(BuildContext context, GoRouterState state) {
+  final shortcut = RequestListShortcut.values
+      .where((view) => view.name == state.uri.queryParameters['view'])
+      .firstOrNull;
+  return RequestListScreen(
+    key: ValueKey(shortcut),
+    shortcut: shortcut,
+    onRequestSelected: (id) => _openRequest(context, id),
+  );
+}
+
+void _openRequest(BuildContext context, int id) {
+  context.pushNamed<void>(
+    AppRouteNames.requestDetail,
+    pathParameters: {'requestId': '$id'},
+  );
+}

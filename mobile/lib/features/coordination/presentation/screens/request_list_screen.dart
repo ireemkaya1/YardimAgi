@@ -12,11 +12,14 @@ import '../widgets/request_list_card.dart';
 import '../work_providers.dart';
 
 class RequestListScreen extends ConsumerStatefulWidget {
-  const RequestListScreen({super.key, required this.onRequestSelected});
-
-  static const headerColor = Color(0xFF056347);
+  const RequestListScreen({
+    super.key,
+    required this.onRequestSelected,
+    this.shortcut,
+  });
 
   final ValueChanged<int> onRequestSelected;
+  final RequestListShortcut? shortcut;
 
   @override
   ConsumerState<RequestListScreen> createState() => _RequestListScreenState();
@@ -24,10 +27,11 @@ class RequestListScreen extends ConsumerStatefulWidget {
 
 class _RequestListScreenState extends ConsumerState<RequestListScreen> {
   final _search = TextEditingController();
-  WorkFeed _feed = WorkFeed.openRequests;
-  final _filters = {
+  late WorkFeed _feed = widget.shortcut?.feed ?? WorkFeed.openRequests;
+  late final _filters = {
     WorkFeed.openRequests: const RequestListFilters(),
     WorkFeed.myRequests: const RequestListFilters(),
+    if (widget.shortcut case final shortcut?) shortcut.feed: shortcut.filters,
   };
 
   @override
@@ -79,153 +83,135 @@ class _RequestListScreenState extends ConsumerState<RequestListScreen> {
     final visible = (isMine ? visibleMine : visibleOpen) ?? const <WorkItem>[];
     final filters = _filters[_feed]!;
 
-    return ColoredBox(
-      color: AppPalette.softMint,
-      child: RefreshIndicator(
-        semanticsLabel: 'Listeyi yenile',
-        onRefresh: () => ref
-            .refresh(workFeedProvider(_feed).future)
-            .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
-        child: CustomScrollView(
-          key: PageStorageKey(_feed),
-          physics: const AlwaysScrollableScrollPhysics(),
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          slivers: [
-            SliverToBoxAdapter(
-              child: ColoredBox(
-                color: RequestListScreen.headerColor,
-                child: DecoratedBox(
-                  decoration: const BoxDecoration(
-                    color: AppPalette.softMint,
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(26),
-                    ),
-                  ),
-                  child: AppContent(
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppSpace.lg),
-                      child: Column(
-                        children: [
-                          DecoratedBox(
-                            decoration: const ShapeDecoration(
-                              color: AppPalette.mint,
-                              shape: StadiumBorder(),
+    return RefreshIndicator(
+      semanticsLabel: 'Listeyi yenile',
+      onRefresh: () => ref
+          .refresh(workFeedProvider(_feed).future)
+          .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+      child: CustomScrollView(
+        key: PageStorageKey(_feed),
+        physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          SliverToBoxAdapter(
+            child: AppContent(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpace.lg),
+                child: Column(
+                  children: [
+                    DecoratedBox(
+                      decoration: const ShapeDecoration(
+                        color: AppPalette.mint,
+                        shape: StadiumBorder(),
+                      ),
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _RequestTab(
+                              key: const ValueKey(WorkFeed.openRequests),
+                              label: 'Açık Talepler',
+                              count: visibleOpen?.length,
+                              selected: !isMine,
+                              onTap: () => _selectFeed(WorkFeed.openRequests),
                             ),
-                            child: IntrinsicHeight(
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  _RequestTab(
-                                    key: const ValueKey(WorkFeed.openRequests),
-                                    label: 'Açık Talepler',
-                                    count: visibleOpen?.length,
-                                    selected: !isMine,
-                                    onTap: () =>
-                                        _selectFeed(WorkFeed.openRequests),
-                                  ),
-                                  _RequestTab(
-                                    key: const ValueKey(WorkFeed.myRequests),
-                                    label: 'Benim Taleplerim',
-                                    count: visibleMine?.length,
-                                    selected: isMine,
-                                    onTap: () =>
-                                        _selectFeed(WorkFeed.myRequests),
-                                  ),
-                                ],
-                              ),
+                            _RequestTab(
+                              key: const ValueKey(WorkFeed.myRequests),
+                              label: 'Benim Taleplerim',
+                              count: visibleMine?.length,
+                              selected: isMine,
+                              onTap: () => _selectFeed(WorkFeed.myRequests),
                             ),
-                          ),
-                          const SizedBox(height: AppSpace.md),
-                          Row(
-                            children: [
-                              Expanded(child: _searchField(query)),
-                              const SizedBox(width: AppSpace.sm),
-                              IconButton.filledTonal(
-                                tooltip: filters.isDefault
-                                    ? 'Talep filtreleri'
-                                    : 'Talep filtreleri, etkin filtreler var',
-                                style: IconButton.styleFrom(
-                                  minimumSize: const Size.square(48),
-                                  backgroundColor: filters.isDefault
-                                      ? AppPalette.mint
-                                      : AppPalette.emerald,
-                                  foregroundColor: filters.isDefault
-                                      ? AppPalette.emerald
-                                      : Colors.white,
-                                ),
-                                onPressed: _pickFilters,
-                                icon: const Icon(Icons.filter_alt_outlined),
-                              ),
-                            ],
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+                    const SizedBox(height: AppSpace.md),
+                    Row(
+                      children: [
+                        Expanded(child: _searchField(query)),
+                        const SizedBox(width: AppSpace.sm),
+                        IconButton.filledTonal(
+                          tooltip: filters.isDefault
+                              ? 'Talep filtreleri'
+                              : 'Talep filtreleri, etkin filtreler var',
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(48),
+                            backgroundColor: filters.isDefault
+                                ? AppPalette.mint
+                                : AppPalette.emerald,
+                            foregroundColor: filters.isDefault
+                                ? AppPalette.emerald
+                                : Colors.white,
+                          ),
+                          onPressed: _pickFilters,
+                          icon: const Icon(Icons.filter_alt_outlined),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
-            result.when(
-              loading: () => _state(
-                const AppStatePanel(title: 'Yükleniyor', loading: true),
-              ),
-              error: (_, _) => _state(
-                AppStatePanel(
-                  title: 'Liste yüklenemedi.',
-                  icon: Icons.cloud_off_outlined,
-                  tone: AppStatusTone.critical,
-                  action: OutlinedButton.icon(
-                    onPressed: () => ref.invalidate(workFeedProvider(_feed)),
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Tekrar Dene'),
-                  ),
+          ),
+          result.when(
+            loading: () =>
+                _state(const AppStatePanel(title: 'Yükleniyor', loading: true)),
+            error: (_, _) => _state(
+              AppStatePanel(
+                title: 'Liste yüklenemedi.',
+                icon: Icons.cloud_off_outlined,
+                tone: AppStatusTone.critical,
+                action: OutlinedButton.icon(
+                  onPressed: () => ref.invalidate(workFeedProvider(_feed)),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Tekrar Dene'),
                 ),
               ),
-              data: (_) => visible.isEmpty
-                  ? _state(
-                      AppStatePanel(
-                        title: query.trim().isNotEmpty || !filters.isDefault
-                            ? 'Eşleşen talep bulunamadı.'
-                            : 'Gösterilecek talep yok.',
-                        description:
-                            query.trim().isNotEmpty || !filters.isDefault
-                            ? 'Yüklenen taleplerde arama veya filtrelerinizi değiştirerek tekrar deneyin.'
-                            : null,
-                        icon: Icons.inbox_outlined,
-                      ),
-                    )
-                  : SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppSpace.lg,
-                        0,
-                        AppSpace.lg,
-                        AppSpace.xl,
-                      ),
-                      sliver: SliverList.separated(
-                        itemCount: visible.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(height: AppSpace.sm),
-                        itemBuilder: (context, index) {
-                          final item = visible[index];
-                          final id = item.requestId;
-                          return AppContent(
-                            child: RequestListCard(
-                              key: id == null ? null : ValueKey(id),
-                              item: item,
-                              onTap: id == null
-                                  ? null
-                                  : () {
-                                      FocusScope.of(context).unfocus();
-                                      widget.onRequestSelected(id);
-                                    },
-                            ),
-                          );
-                        },
-                      ),
-                    ),
             ),
-          ],
-        ),
+            data: (_) => visible.isEmpty
+                ? _state(
+                    AppStatePanel(
+                      title: query.trim().isNotEmpty || !filters.isDefault
+                          ? 'Eşleşen talep bulunamadı.'
+                          : 'Gösterilecek talep yok.',
+                      description: query.trim().isNotEmpty || !filters.isDefault
+                          ? 'Yüklenen taleplerde arama veya filtrelerinizi değiştirerek tekrar deneyin.'
+                          : null,
+                      icon: Icons.inbox_outlined,
+                    ),
+                  )
+                : SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.lg,
+                      0,
+                      AppSpace.lg,
+                      AppSpace.xl,
+                    ),
+                    sliver: SliverList.separated(
+                      itemCount: visible.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: AppSpace.sm),
+                      itemBuilder: (context, index) {
+                        final item = visible[index];
+                        final id = item.requestId;
+                        return AppContent(
+                          child: RequestListCard(
+                            key: id == null ? null : ValueKey(id),
+                            item: item,
+                            onTap: id == null
+                                ? null
+                                : () {
+                                    FocusScope.of(context).unfocus();
+                                    widget.onRequestSelected(id);
+                                  },
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+          ),
+        ],
       ),
     );
   }
@@ -276,6 +262,8 @@ class _RequestListScreenState extends ConsumerState<RequestListScreen> {
 }
 
 class _RequestTab extends StatelessWidget {
+  static const _selectedBackground = Color(0xFF056347);
+
   const _RequestTab({
     super.key,
     required this.label,
@@ -295,7 +283,7 @@ class _RequestTab extends StatelessWidget {
       selected: selected,
       button: true,
       child: Material(
-        color: selected ? RequestListScreen.headerColor : Colors.transparent,
+        color: selected ? _selectedBackground : Colors.transparent,
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
