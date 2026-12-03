@@ -1,0 +1,87 @@
+import 'request_creation.dart';
+import 'work_item.dart';
+
+enum VolunteerDeliveryStatus {
+  assigned('ASSIGNED', 'Görev üstlenildi'),
+  preparing('PREPARING', 'Hazırlanıyor'),
+  inTransit('IN_TRANSIT', 'Yolda'),
+  delivered('DELIVERED', 'Teslim edildi'),
+  cancelled('CANCELLED', 'İptal edildi');
+
+  const VolunteerDeliveryStatus(this.code, this.label);
+
+  final String code;
+  final String label;
+
+  bool get isActive => switch (this) {
+    assigned || preparing || inTransit => true,
+    delivered || cancelled => false,
+  };
+}
+
+class VolunteerTask {
+  VolunteerTask.available(Map<String, dynamic> json)
+    : this._(json, personal: false);
+
+  VolunteerTask.personal(Map<String, dynamic> json)
+    : this._(json, personal: true);
+
+  VolunteerTask._(Map<String, dynamic> json, {required bool personal})
+    : requestId = json['request_id'] as int,
+      deliveryId = personal ? json['id'] as int : null,
+      status = personal
+          ? VolunteerDeliveryStatus.values
+                .where((status) => status.code == json['status'])
+                .firstOrNull
+          : null,
+      urgency = RequestUrgency.values
+          .where((urgency) => urgency.code == json['urgency'])
+          .firstOrNull,
+      address = json['address'] as String?,
+      centerName = json['center_name'] as String?,
+      peopleNumber = json['people_number'] as int?,
+      latitude = json['latitude'] as num?,
+      longitude = json['longitude'] as num?,
+      assignedAt = _date(json['assigned_at']),
+      preparedAt = _date(json['prepared_at']),
+      pickedUpAt = _date(json['picked_up_at']),
+      deliveredAt = _date(json['delivered_at']),
+      supplies = List.unmodifiable([
+        for (final item in json['items'] as List<dynamic>? ?? [])
+          RequestedSupply.fromJson(item as Map<String, dynamic>),
+      ]);
+
+  final int requestId;
+  final int? deliveryId;
+  final VolunteerDeliveryStatus? status;
+  final RequestUrgency? urgency;
+  final String? address;
+  final String? centerName;
+  final int? peopleNumber;
+  final num? latitude;
+  final num? longitude;
+  final DateTime? assignedAt;
+  final DateTime? preparedAt;
+  final DateTime? pickedUpAt;
+  final DateTime? deliveredAt;
+  final List<RequestedSupply> supplies;
+
+  static DateTime? _date(Object? value) =>
+      value is String ? DateTime.tryParse(value) : null;
+}
+
+({int total, int thisMonth}) volunteerCompletionCounts(
+  Iterable<VolunteerTask> history,
+  DateTime now,
+) {
+  final current = now.toLocal();
+  var total = 0;
+  var thisMonth = 0;
+  for (final task in history) {
+    if (task.status != VolunteerDeliveryStatus.delivered) continue;
+    total++;
+    final date = task.deliveredAt?.toLocal();
+    if (date?.year == current.year && date?.month == current.month) thisMonth++;
+  }
+  return (total: total, thisMonth: thisMonth);
+}

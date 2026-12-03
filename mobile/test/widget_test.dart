@@ -18,10 +18,12 @@ import 'package:yardim_agi/features/coordination/presentation/screens/attendant_
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_map_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_list_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_home_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/request_list_filters.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/request_filters_sheet.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/dashboard_request_group.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/quantity_selector.dart';
+import 'package:yardim_agi/features/coordination/presentation/widgets/volunteer_dashboard_cards.dart';
 import 'package:yardim_agi/features/auth/presentation/auth_controller.dart';
 import 'package:yardim_agi/features/auth/presentation/widgets/profile_content.dart';
 import 'package:yardim_agi/features/auth/presentation/widgets/profile_settings_sheet.dart';
@@ -31,6 +33,48 @@ import 'package:yardim_agi/features/coordination/presentation/work_providers.dar
 import 'package:yardim_agi/routing/app_router.dart';
 
 const _key = 'yardimagi.access_token';
+
+Map<String, dynamic> _availableTask(int id, String urgency) => {
+  'request_id': id,
+  'match_id': id + 100,
+  'center_id': 9,
+  'center_name': 'Kuzey Dayanışma Merkezi',
+  'address': 'Güney Mahallesi',
+  'urgency': urgency,
+  'people_number': 8,
+  'latitude': 36.2,
+  'longitude': 36.16,
+  'distance_km': 4.1,
+  'items': [
+    {
+      'category_id': 1,
+      'code': 'WATER',
+      'name': 'Su',
+      'unit': 'litre',
+      'quantity': 5,
+    },
+    {
+      'category_id': 2,
+      'code': 'BLANKET',
+      'name': 'Battaniye',
+      'unit': 'adet',
+      'quantity': 2,
+    },
+  ],
+};
+
+Map<String, dynamic> _personalTask(
+  int requestId,
+  String status, {
+  DateTime? deliveredAt,
+}) => {
+  ..._availableTask(requestId, 'HIGH'),
+  'id': requestId + 1000,
+  'address': 'Kişisel görev teslimat adresi',
+  'status': status,
+  'assigned_at': '2026-03-08T08:10:00Z',
+  'delivered_at': deliveredAt?.toIso8601String(),
+};
 
 class _DeliveryLocations extends DeliveryLocations {
   String? queriedAddress;
@@ -83,6 +127,7 @@ class _Api implements HttpClientAdapter {
   Object creationResponse = {'request_id': 42};
   final feeds = <String, Object>{};
   final feedCalls = <String>[];
+  final taskCalls = <String>[];
 
   @override
   Future<ResponseBody> fetch(
@@ -125,7 +170,13 @@ class _Api implements HttpClientAdapter {
     expectSync(options.method, 'GET');
     if (options.path != '/auth/me') {
       feedCalls.add(options.path);
-      final fixture = feeds[options.path] ?? [];
+      final path =
+          options.path == '/tasks/mine' &&
+              options.queryParameters['active_only'] == false
+          ? '/tasks/mine?active_only=false'
+          : options.path;
+      if (path.startsWith('/tasks/')) taskCalls.add(path);
+      final fixture = feeds[path] ?? [];
       final response = fixture is Future<Object> ? await fixture : fixture;
       return response is int
           ? json(response, {'detail': 'Test error'})
@@ -805,6 +856,7 @@ void main() {
     api.role = 'VOLUNTEER';
     api.feeds['/tasks/available'] = [
       {
+        'request_id': 17,
         'urgency': 'CRITICAL',
         'center_name': 'Alım Merkezi',
         'address': 'Teslimat Mahallesi',
@@ -814,7 +866,13 @@ void main() {
     ];
     api.feeds['/tasks/mine'] = 500;
     final container = await start(tester, stored: true);
-    expect(find.text('1 görev'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('Uygun Görevler')),
+        matching: find.text('1'),
+      ),
+      findsOneWidget,
+    );
     await tapTab(tester, 'Görevler');
     expect(find.text('Merkez: Alım Merkezi'), findsOneWidget);
     expect(find.text('Teslimat noktası: Teslimat Mahallesi'), findsOneWidget);
@@ -828,7 +886,11 @@ void main() {
     expect(find.text('Gösterilecek görev yok.'), findsOneWidget);
     container.read(appRouterProvider).go('/requests');
     await tester.pumpAndSettle();
-    expect(find.text('Görevleri Gör'), findsOneWidget);
+    expect(find.byType(VolunteerHomeScreen), findsOneWidget);
+    container.read(appRouterProvider).go('/requests/17');
+    await tester.pumpAndSettle();
+    expect(find.byType(VolunteerHomeScreen), findsOneWidget);
+    expect(find.byType(RequestDetailScreen), findsNothing);
     container.read(appRouterProvider).go('/new-request');
     await tester.pumpAndSettle();
     expect(find.text('Görevleri Gör'), findsOneWidget);
@@ -838,6 +900,295 @@ void main() {
     expect(find.byType(ProfileContent), findsOneWidget);
     expect(api.feedCalls, everyElement(startsWith('/tasks/')));
   });
+
+  Finder volunteerCount(String title, String value) => find.descendant(
+    of: find.byKey(ValueKey(title)),
+    matching: find.text(value),
+  );
+
+  testWidgets(
+    'gönüllü paneli dört özeti ve ilk iki öncelikli görevi gösterir',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 980);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final now = DateTime.now();
+      api
+        ..role = 'VOLUNTEER'
+        ..centerless = true
+        ..profileName = 'Deniz Kaya';
+      api.feeds.addAll({
+        '/tasks/available': [
+          _availableTask(61, 'CRITICAL'),
+          _availableTask(12, 'CRITICAL'),
+          _availableTask(45, 'MEDIUM'),
+        ],
+        '/tasks/mine': [_personalTask(39, 'IN_TRANSIT')],
+        '/tasks/mine?active_only=false': [
+          _personalTask(39, 'IN_TRANSIT'),
+          _personalTask(
+            31,
+            'DELIVERED',
+            deliveredAt: DateTime(now.year, now.month, 1, 12).toUtc(),
+          ),
+          _personalTask(
+            29,
+            'DELIVERED',
+            deliveredAt: DateTime(now.year, now.month, 0, 12).toUtc(),
+          ),
+          _personalTask(10, 'CANCELLED', deliveredAt: now.toUtc()),
+        ],
+      });
+      await start(tester, stored: true);
+
+      expect(
+        find.textContaining('Merhaba Deniz Kaya', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('Gönüllü'), findsOneWidget);
+      expect(find.text('Aktif Görevim'), findsOneWidget);
+      expect(find.text('Yolda'), findsOneWidget);
+      expect(find.text('#TA-39'), findsOneWidget);
+      expect(find.text('#TA-1039'), findsNothing);
+      expect(
+        find.text('Kuzey Dayanışma Merkezi – Kişisel görev teslimat adresi'),
+        findsOneWidget,
+      );
+      expect(volunteerCount('Uygun Görevler', '3'), findsOneWidget);
+      expect(volunteerCount('Kritik Görevler', '2'), findsOneWidget);
+      expect(volunteerCount('Tamamlanan Görevler', '2'), findsOneWidget);
+      expect(volunteerCount('Bu Ay Tamamlanan', '1'), findsOneWidget);
+      Offset summaryPosition(String title) =>
+          tester.getTopLeft(find.byKey(ValueKey(title)));
+      final topLeft = summaryPosition('Uygun Görevler');
+      final topRight = summaryPosition('Kritik Görevler');
+      final bottomLeft = summaryPosition('Tamamlanan Görevler');
+      final bottomRight = summaryPosition('Bu Ay Tamamlanan');
+      expect(topLeft.dy, topRight.dy);
+      expect(bottomLeft.dy, bottomRight.dy);
+      expect(bottomLeft.dy, greaterThan(topLeft.dy));
+      expect(topLeft.dx, bottomLeft.dx);
+      expect(topRight.dx, bottomRight.dx);
+      expect(topRight.dx, greaterThan(topLeft.dx));
+      expect(
+        api.taskCalls,
+        unorderedEquals([
+          '/tasks/available',
+          '/tasks/mine',
+          '/tasks/mine?active_only=false',
+        ]),
+      );
+      expect(find.byType(VolunteerTaskPreview), findsNWidgets(2));
+      expect(
+        tester.getTopLeft(find.text('#TA-61')).dy,
+        lessThan(tester.getTopLeft(find.text('#TA-12')).dy),
+      );
+      expect(find.text('#TA-45'), findsNothing);
+      expect(find.text('8 kişi'), findsNWidgets(2));
+      expect(find.text('Su · 5 litre, Battaniye · 2 adet'), findsNWidgets(3));
+
+      await tester.tap(find.text('Aktif Görevim'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+            .selected,
+        {true},
+      );
+      expect(
+        find.text('Teslimat noktası: Kişisel görev teslimat adresi'),
+        findsOneWidget,
+      );
+      await tapTab(tester, 'Ana Sayfa');
+      await tester.tap(find.text('Tümünü Gör'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+            .selected,
+        {false},
+      );
+      expect(find.text('Teslimat noktası: Güney Mahallesi'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'gönüllü paneli yükleme, hata, yeniden deneme ve yenilemeyi destekler',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(412, 980);
+      addTearDown(tester.view.reset);
+      final waiting = Completer<Object>();
+      api.role = 'VOLUNTEER';
+      api.feeds.addAll({
+        '/tasks/available': waiting.future,
+        '/tasks/mine': 500,
+        '/tasks/mine?active_only=false': 500,
+      });
+      await start(tester, stored: true, settle: false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Görevler yükleniyor…'), findsOneWidget);
+      expect(volunteerCount('Uygun Görevler', '0'), findsNothing);
+      waiting.complete(500);
+      await tester.pumpAndSettle();
+      expect(find.text('Aktif görev yüklenemedi.'), findsOneWidget);
+      expect(find.text('Görev geçmişi yüklenemedi.'), findsOneWidget);
+      expect(volunteerCount('Tamamlanan Görevler', '0'), findsNothing);
+      expect(find.text('Görevler yüklenemedi.'), findsOneWidget);
+
+      api.feeds.addAll({
+        '/tasks/available': [],
+        '/tasks/mine': [],
+        '/tasks/mine?active_only=false': [],
+      });
+      final activeRetry = find.descendant(
+        of: find.ancestor(
+          of: find.text('Aktif görev yüklenemedi.'),
+          matching: find.byType(Card),
+        ),
+        matching: find.text('Tekrar Dene'),
+      );
+      await tester.tap(activeRetry);
+      await tester.pumpAndSettle();
+      expect(find.text('Şu anda aktif göreviniz bulunmuyor.'), findsOneWidget);
+      final beforeRefresh = api.taskCalls.length;
+      await tester.drag(find.byType(ListView).first, const Offset(0, 340));
+      await tester.pumpAndSettle();
+      expect(
+        api.taskCalls.skip(beforeRefresh),
+        unorderedEquals([
+          '/tasks/available',
+          '/tasks/mine',
+          '/tasks/mine?active_only=false',
+        ]),
+      );
+      expect(find.text('Şu anda uygun görev bulunmuyor.'), findsOneWidget);
+      expect(volunteerCount('Uygun Görevler', '0'), findsOneWidget);
+      expect(volunteerCount('Tamamlanan Görevler', '0'), findsOneWidget);
+      expect(find.byType(VolunteerActiveTaskCard), findsNothing);
+      await tester.tap(find.text('Görevleri Gör'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+            .selected,
+        {false},
+      );
+    },
+  );
+
+  testWidgets('gönüllü hesabı değişince önceki teslimat gösterilmez', (
+    tester,
+  ) async {
+    api.role = 'VOLUNTEER';
+    api.feeds['/tasks/mine'] = [_personalTask(19, 'PREPARING')];
+    final container = await start(tester, stored: true);
+    expect(find.text('#TA-19'), findsOneWidget);
+    expect(find.text('Hazırlanıyor'), findsOneWidget);
+    await container.read(authControllerProvider.notifier).logout();
+    await tester.pumpAndSettle();
+    api = _Api(UniqueKey().toString())
+      ..role = 'VOLUNTEER'
+      ..profileName = 'Selin Uzun'
+      ..centerless = true;
+    api.feeds['/tasks/mine'] = [_personalTask(20, 'ASSIGNED')];
+    container.read(apiClientProvider).httpClientAdapter = api;
+    await submit(tester);
+    expect(find.text('#TA-19'), findsNothing);
+    expect(find.text('#TA-20'), findsOneWidget);
+    expect(find.text('Görev üstlenildi'), findsOneWidget);
+    expect(
+      find.textContaining('Merhaba Selin Uzun', findRichText: true),
+      findsOneWidget,
+    );
+  });
+
+  for (final (width, platform, topInset, bottomInset, scale) in [
+    (320.0, TargetPlatform.android, 28.0, 20.0, 2.0),
+    (360.0, TargetPlatform.iOS, 54.0, 34.0, 1.5),
+    (412.0, TargetPlatform.iOS, 54.0, 34.0, 1.0),
+  ]) {
+    testWidgets(
+      'gönüllü paneli $width dp ve $scale metin ölçeğinde kaydırılır ($platform)',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 740);
+        tester.view.padding = FakeViewPadding(
+          top: topInset,
+          bottom: bottomInset,
+        );
+        tester.view.viewPadding = tester.view.padding;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        api
+          ..role = 'VOLUNTEER'
+          ..profileName = 'Deniz Kaya Yıldırımoğlu';
+        api.feeds.addAll({
+          '/tasks/mine': [_personalTask(31, 'ASSIGNED')],
+          '/tasks/available': [
+            _availableTask(32, 'CRITICAL'),
+            _availableTask(33, 'HIGH'),
+          ],
+        });
+        await start(tester, stored: true);
+        final welcome = find.textContaining(
+          'Merhaba Deniz',
+          findRichText: true,
+        );
+        expect(
+          tester.getTopLeft(welcome).dy,
+          closeTo(topInset + AppSpace.lg, 0.1),
+        );
+        final style = tester
+            .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+              find
+                  .ancestor(
+                    of: find.byType(VolunteerHomeScreen),
+                    matching: find.byType(
+                      AnnotatedRegion<SystemUiOverlayStyle>,
+                    ),
+                  )
+                  .first,
+            )
+            .value;
+        expect(style.statusBarIconBrightness, Brightness.dark);
+        expect(style.statusBarBrightness, Brightness.light);
+        expect(style.statusBarColor, Colors.transparent);
+        expect(find.byType(NavigationDestination), findsNWidgets(3));
+        final requestReference = find.text('#TA-33');
+        final scrollable = find.byType(Scrollable).first;
+        await tester.scrollUntilVisible(
+          requestReference,
+          200,
+          scrollable: scrollable,
+        );
+        final position = tester.state<ScrollableState>(scrollable).position;
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        final viewport = tester.getRect(scrollable);
+        final reference = tester.getRect(requestReference);
+        expect(reference.top, greaterThanOrEqualTo(viewport.top));
+        expect(reference.bottom, lessThanOrEqualTo(viewport.bottom));
+        expect(tester.takeException(), isNull);
+        final preview = find.ancestor(
+          of: requestReference,
+          matching: find.byType(VolunteerTaskPreview),
+        );
+        await tester.tap(preview);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+              .selected,
+          {false},
+        );
+      },
+      variant: TargetPlatformVariant({platform}),
+    );
+  }
 
   testWidgets('yönetici web paneli ekranını görür ve çıkabilir', (
     tester,
@@ -914,15 +1265,11 @@ void main() {
                 widget is Semantics &&
                 widget.properties.label == 'Talep adımı 1 / 3: İhtiyaç',
           ),
-          _ => find.ancestor(
-            of: find.text('Ayşe Yılmaz'),
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is Container &&
-                  widget.decoration is BoxDecoration &&
-                  (widget.decoration as BoxDecoration).color == AppPalette.mint,
-            ),
+          'Ana Sayfa' => find.textContaining(
+            'Merhaba Ayşe Yılmaz',
+            findRichText: true,
           ),
+          _ => throw StateError('Bilinmeyen sekme: $tab'),
         };
         final expectedTop = tab == 'Profil' ? 48 : 40;
         expect(tester.getTopLeft(firstContent).dy, expectedTop, reason: tab);

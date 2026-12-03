@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yardim_agi/features/coordination/data/request_creation.dart';
 import 'package:yardim_agi/features/coordination/data/request_detail.dart';
+import 'package:yardim_agi/features/coordination/data/volunteer_task.dart';
 import 'package:yardim_agi/features/coordination/data/work_item.dart';
 
 void main() {
@@ -83,16 +84,17 @@ void main() {
 
   test('talep kimliği okunurken gönüllü görev kayıtları ayrıştırılabilir', () {
     final request = WorkItem.fromJson({'id': 24, 'urgency': 'HIGH'});
-    final task = WorkItem.fromJson({
+    final task = VolunteerTask.personal({
       'request_id': 24,
-      'delivery_id': 70,
+      'id': 70,
       'urgency': 'HIGH',
       'status': 'ASSIGNED',
       'center_name': 'Yardım Merkezi',
     });
     expect(request.requestId, 24);
     expect(task.requestId, 24);
-    expect(task.status, 'ASSIGNED');
-    expect(task.center, 'Yardım Merkezi');
+    expect(task.deliveryId, 70);
+    expect(task.status, VolunteerDeliveryStatus.assigned);
+    expect(task.centerName, 'Yardım Merkezi');
   });
 }

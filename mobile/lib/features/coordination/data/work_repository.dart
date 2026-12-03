@@ -1,21 +1,22 @@
 import 'package:dio/dio.dart';
 
 import '../../auth/domain/auth_user.dart';
-import 'request_detail.dart';
-import 'work_item.dart';
 import 'request_creation.dart';
+import 'request_detail.dart';
+import 'volunteer_task.dart';
+import 'work_item.dart';
 
 enum WorkFeed {
   openRequests('/requests/open', UserRole.attendant),
-  myRequests('/requests/mine', UserRole.attendant),
-  availableTasks('/tasks/available', UserRole.volunteer),
-  myTasks('/tasks/mine', UserRole.volunteer);
+  myRequests('/requests/mine', UserRole.attendant);
 
   const WorkFeed(this.path, this.role);
 
   final String path;
   final UserRole role;
 }
+
+enum VolunteerTaskFeed { available, active, history }
 
 class WorkRepository {
   const WorkRepository(this._api);
@@ -60,6 +61,24 @@ class WorkRepository {
     return [
       for (final row in response.data!)
         WorkItem.fromJson(row as Map<String, dynamic>),
+    ];
+  }
+
+  Future<List<VolunteerTask>> volunteerTasks(
+    VolunteerTaskFeed feed,
+    CancelToken cancellation,
+  ) async {
+    final available = feed == VolunteerTaskFeed.available;
+    final response = await _api.get<List<dynamic>>(
+      available ? '/tasks/available' : '/tasks/mine',
+      queryParameters: feed == VolunteerTaskFeed.history
+          ? {'active_only': false}
+          : null,
+      cancelToken: cancellation,
+    );
+    final parse = available ? VolunteerTask.available : VolunteerTask.personal;
+    return [
+      for (final row in response.data!) parse(row as Map<String, dynamic>),
     ];
   }
 }
