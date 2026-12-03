@@ -61,6 +61,7 @@ class _Api implements HttpClientAdapter {
 
   final String token;
   bool rejectLogin = false;
+  Completer<void>? pendingLogin;
   bool rejectProfile = false;
   int loginCount = 0;
   int profileCount = 0;
@@ -90,6 +91,7 @@ class _Api implements HttpClientAdapter {
       expectSync(options.method, 'POST');
       expectSync(options.headers['Authorization'], isNull);
       expectSync(options.data, containsPair('email', 'ornek@eposta.com'));
+      if (pendingLogin case final pending?) await pending.future;
       return rejectLogin
           ? json(401, {'detail': 'Unauthorized'})
           : json(200, {
@@ -140,6 +142,7 @@ void main() {
   late _Api api;
   late _DeliveryLocations locations;
   const storage = FlutterSecureStorage();
+  final loginButton = find.widgetWithText(FilledButton, 'Giriş Yap');
 
   Future<ProviderContainer> start(
     WidgetTester tester, {
@@ -165,7 +168,8 @@ void main() {
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.first, 'ornek@eposta.com');
     await tester.enterText(fields.last, String.fromCharCodes([97, 98, 99]));
-    await tester.tap(find.text('Giriş Yap'));
+    await tester.ensureVisible(loginButton);
+    await tester.tap(loginButton);
     await tester.pumpAndSettle();
   }
 
@@ -201,6 +205,124 @@ void main() {
     expect(await storage.read(key: _key), isNull);
   });
 
+  testWidgets('Tasarım 3 giriş oranlarını ve tam genişlikte yüzeyi korur', (
+    tester,
+  ) async {
+    const screenHeight = 1000.0;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, screenHeight);
+    tester.view.padding = const FakeViewPadding(top: 28, bottom: 24);
+    tester.view.viewPadding = tester.view.padding;
+    addTearDown(tester.view.reset);
+    await start(tester);
+
+    final surface = find.byKey(const ValueKey('login-surface'));
+    final bounds = tester.getRect(surface);
+    expect(bounds.top, closeTo(screenHeight * 0.28, 1));
+    expect(bounds.size.width, 400);
+    expect(bounds.bottom, closeTo(screenHeight, 1));
+    expect(tester.getCenter(find.text('YardımAğı')).dx, 200);
+    expect(find.text('Afet ve yardım koordinasyon platformu'), findsOneWidget);
+    expect(
+      find.text(
+        'Hesabınıza erişerek talepleri yönetin ve görevlerinizi takip edin.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(Card), findsNothing);
+    expect(find.text('Şifremi Unuttum'), findsNothing);
+
+    final fields = find.byType(TextFormField);
+    expect(tester.getSize(fields.first), const Size(352, 56));
+    expect(tester.getSize(fields.last), const Size(352, 56));
+    expect(tester.getSize(loginButton), const Size(352, 54));
+    final notice = find.text('Güvenli ve yetkili erişim');
+    expect(tester.getTopLeft(notice).dy, greaterThan(screenHeight * 0.72));
+    expect(notice.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets(
+    'dar giriş ekranında doğrulama ve düğme klavyeyle erişilebilir',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 620);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await start(tester);
+      expect(find.text('Giriş Yap'), findsNWidgets(2));
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.first, 'gecersiz');
+      final button = find.widgetWithText(FilledButton, 'Giriş Yap');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Geçerli bir e-posta adresi girin.'), findsOneWidget);
+      expect(find.text('Şifrenizi girin.'), findsOneWidget);
+      expect(api.loginCount, 0);
+
+      await tester.showKeyboard(fields.last);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      expect(button.hitTestable(), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isTrue);
+      final password = find.byType(EditableText).last;
+      expect(tester.widget<EditableText>(password).obscureText, isTrue);
+      final toggle = find.byTooltip('Şifreyi göster');
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(password).obscureText, isFalse);
+      expect(find.byTooltip('Şifreyi gizle'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets(
+    'giriş isteği sürerken düğme ilerlemeyi gösterir ve devre dışıdır',
+    (tester) async {
+      final pending = Completer<void>();
+      api.pendingLogin = pending;
+      api.rejectLogin = true;
+      await start(tester);
+
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.first, 'ornek@eposta.com');
+      await tester.enterText(fields.last, 'test-sifre');
+      await tester.ensureVisible(loginButton);
+      await tester.tap(loginButton);
+      await tester.pump();
+      final button = find.widgetWithText(FilledButton, 'Giriş yapılıyor…');
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      expect(
+        find.descendant(
+          of: button,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(api.loginCount, 1);
+      expect(find.text('E-posta veya şifre hatalı.'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Giriş Yap'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
+
   testWidgets('kayıtlı oturum açılışta doğrulanır', (tester) async {
     await start(tester, stored: true);
     expect(find.text('Ayşe Yılmaz'), findsOneWidget);
@@ -211,7 +333,7 @@ void main() {
   testWidgets('açılışta 401 kayıtlı tokenı siler', (tester) async {
     api.rejectProfile = true;
     await start(tester, stored: true);
-    expect(find.text('Giriş Yap'), findsOneWidget);
+    expect(loginButton, findsOneWidget);
     expect(await storage.read(key: _key), isNull);
   });
 
@@ -235,7 +357,7 @@ void main() {
       AuthStatus.unauthenticated,
     );
     await tester.pumpAndSettle();
-    expect(find.text('Giriş Yap'), findsOneWidget);
+    expect(loginButton, findsOneWidget);
     expect(await storage.read(key: _key), isNull);
   });
 
@@ -246,7 +368,7 @@ void main() {
     expect(find.text('Rol: Saha görevlisi'), findsOneWidget);
     await tester.tap(find.text('Çıkış Yap'));
     await tester.pumpAndSettle();
-    expect(find.text('Giriş Yap'), findsOneWidget);
+    expect(loginButton, findsOneWidget);
     expect(await storage.read(key: _key), isNull);
   });
 
@@ -337,7 +459,7 @@ void main() {
     expect(api.feedCalls, isEmpty);
     await tester.tap(find.text('Çıkış Yap'));
     await tester.pumpAndSettle();
-    expect(find.text('Giriş Yap'), findsOneWidget);
+    expect(loginButton, findsOneWidget);
   });
 
   testWidgets(
@@ -1375,7 +1497,7 @@ void main() {
       final container = await start(tester, stored: stored);
       container.read(appRouterProvider).go('/requests/24');
       await tester.pumpAndSettle();
-      expect(find.text(destination), findsOneWidget);
+      expect(stored ? find.text(destination) : loginButton, findsOneWidget);
       expect(find.byType(RequestDetailScreen), findsNothing);
       expect(api.feedCalls, isNot(contains('/requests/24')));
     });
@@ -1430,7 +1552,7 @@ void main() {
       final container = await start(tester, stored: true);
       container.read(appRouterProvider).go(path);
       await tester.pumpAndSettle();
-      expect(find.text(message), findsOneWidget);
+      expect(status == 401 ? loginButton : find.text(message), findsOneWidget);
       expect(find.text('Tekrar Dene'), findsNothing);
       if (status == 401) expect(await storage.read(key: _key), isNull);
     });
