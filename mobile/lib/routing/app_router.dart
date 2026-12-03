@@ -11,7 +11,7 @@ import '../features/coordination/presentation/screens/attendant_home_screen.dart
 import '../features/coordination/presentation/screens/new_request_screen.dart';
 import '../features/coordination/presentation/screens/request_detail_screen.dart';
 import '../features/coordination/presentation/screens/request_list_screen.dart';
-import '../features/coordination/presentation/screens/work_home_screen.dart';
+import '../features/coordination/presentation/screens/volunteer_home_screen.dart';
 import '../features/coordination/presentation/screens/work_list_screen.dart';
 import 'role_shell.dart';
 
@@ -100,9 +100,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                           ),
                           onOpenRequest: (id) => _openRequest(context, id),
                         )
-                      : const WorkHomeScreen(),
+                      : VolunteerHomeScreen(
+                          onViewAvailable: () =>
+                              context.goNamed(RoleTab.tasks.name),
+                          onViewMine: () => context.goNamed(
+                            RoleTab.tasks.name,
+                            queryParameters: {'view': 'mine'},
+                          ),
+                        ),
                 RoleTab.requests => _requestList(context, state),
-                RoleTab.tasks => const WorkListScreen(),
+                RoleTab.tasks => _taskList(state),
                 RoleTab.profile => const SessionScreen(),
                 RoleTab.newRequest => const NewRequestScreen(),
               },
@@ -138,6 +145,11 @@ Widget _requestList(BuildContext context, GoRouterState state) {
     shortcut: shortcut,
     onRequestSelected: (id) => _openRequest(context, id),
   );
+}
+
+Widget _taskList(GoRouterState state) {
+  final mine = state.uri.queryParameters['view'] == 'mine';
+  return WorkListScreen(key: ValueKey(mine), initialMine: mine);
 }
 
 void _openRequest(BuildContext context, int id) {

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../auth/domain/auth_user.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../data/request_detail.dart';
+import '../data/volunteer_task.dart';
 import '../data/work_item.dart';
 import '../data/work_repository.dart';
 
@@ -20,6 +21,19 @@ final workFeedProvider = FutureProvider.autoDispose
       final cancellation = CancelToken();
       ref.onDispose(cancellation.cancel);
       return ref.watch(workRepositoryProvider).load(feed, cancellation);
+    }, retry: (_, _) => null);
+
+final volunteerTasksProvider = FutureProvider.autoDispose
+    .family<List<VolunteerTask>, VolunteerTaskFeed>((ref, feed) {
+      final user = ref.watch(
+        authControllerProvider.select((state) => state.user),
+      );
+      if (user?.role != UserRole.volunteer) return const [];
+      final cancellation = CancelToken();
+      ref.onDispose(cancellation.cancel);
+      return ref
+          .watch(workRepositoryProvider)
+          .volunteerTasks(feed, cancellation);
     }, retry: (_, _) => null);
 
 final requestDetailProvider = FutureProvider.autoDispose

@@ -8,19 +8,22 @@ import '../widgets/work_card.dart';
 import '../work_providers.dart';
 
 class WorkListScreen extends ConsumerStatefulWidget {
-  const WorkListScreen({super.key});
+  const WorkListScreen({super.key, this.initialMine = false});
+
+  final bool initialMine;
 
   @override
   ConsumerState<WorkListScreen> createState() => _WorkListScreenState();
 }
 
 class _WorkListScreenState extends ConsumerState<WorkListScreen> {
-  bool _mine = false;
+  late bool _mine = widget.initialMine;
 
   @override
   Widget build(BuildContext context) {
-    final feed = _mine ? WorkFeed.myTasks : WorkFeed.availableTasks;
-    final result = ref.watch(workFeedProvider(feed));
+    final feed = _mine ? VolunteerTaskFeed.active : VolunteerTaskFeed.available;
+    final provider = volunteerTasksProvider(feed);
+    final result = ref.watch(provider);
     return AppContent(
       child: Column(
         children: [
@@ -54,7 +57,7 @@ class _WorkListScreenState extends ConsumerState<WorkListScreen> {
               semanticsLabel: 'Listeyi yenile',
               onRefresh: () async {
                 await ref
-                    .refresh(workFeedProvider(feed).future)
+                    .refresh(provider.future)
                     .then<void>((_) {}, onError: (Object _, StackTrace _) {});
               },
               child: result.when(
@@ -67,7 +70,7 @@ class _WorkListScreenState extends ConsumerState<WorkListScreen> {
                     icon: Icons.cloud_off_outlined,
                     tone: AppStatusTone.critical,
                     action: OutlinedButton.icon(
-                      onPressed: () => ref.invalidate(workFeedProvider(feed)),
+                      onPressed: () => ref.invalidate(provider),
                       icon: const Icon(Icons.refresh_rounded),
                       label: const Text('Tekrar Dene'),
                     ),
@@ -91,7 +94,7 @@ class _WorkListScreenState extends ConsumerState<WorkListScreen> {
                         ),
                         itemCount: items.length,
                         itemBuilder: (context, index) =>
-                            WorkCard(item: items[index], isTask: true),
+                            WorkCard(item: items[index]),
                       ),
               ),
             ),

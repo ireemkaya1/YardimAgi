@@ -11,10 +11,10 @@ class RequestedSupply {
   final num quantity;
 }
 
-/// Shared fields from the request and task read views.
+/// Summary fields from the attendant request read views.
 class WorkItem {
   WorkItem.fromJson(Map<String, dynamic> json)
-    : requestId = (json['id'] ?? json['request_id']) as int?,
+    : requestId = json['id'] as int?,
       urgency = json['urgency'] as String,
       status = json['status'] as String?,
       address = json['address'] as String?,
