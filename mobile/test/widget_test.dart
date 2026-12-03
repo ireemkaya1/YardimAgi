@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,9 @@ import 'package:yardim_agi/features/coordination/data/delivery_locations.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_address.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_map_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_detail_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/request_list_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/request_list_filters.dart';
+import 'package:yardim_agi/features/coordination/presentation/widgets/request_filters_sheet.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/quantity_selector.dart';
 import 'package:yardim_agi/features/auth/presentation/auth_controller.dart';
 import 'package:yardim_agi/main.dart';
@@ -143,6 +147,15 @@ void main() {
   late _DeliveryLocations locations;
   const storage = FlutterSecureStorage();
   final loginButton = find.widgetWithText(FilledButton, 'Giriş Yap');
+  final openRequestsTab = find.byKey(const ValueKey(WorkFeed.openRequests));
+  final myRequestsTab = find.byKey(const ValueKey(WorkFeed.myRequests));
+  final requestSearch = find.byKey(const ValueKey('request-search'));
+  final requestScroll = find
+      .descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Scrollable),
+      )
+      .first;
 
   Future<ProviderContainer> start(
     WidgetTester tester, {
@@ -396,10 +409,10 @@ void main() {
     expect(find.text('Hangi yardımlara ihtiyaç var?'), findsOneWidget);
     await tapTab(tester, 'Talepler');
     expect(find.text('Atatürk Caddesi'), findsOneWidget);
-    expect(find.text('Aciliyet: Yüksek'), findsOneWidget);
+    expect(find.text('Yüksek'), findsOneWidget);
     expect(find.text('Su · 4 litre'), findsOneWidget);
     expect(find.textContaining('Oluşturulma:'), findsOneWidget);
-    await tester.tap(find.text('Benim Taleplerim'));
+    await tester.tap(myRequestsTab);
     await tester.pumpAndSettle();
     expect(find.text('Gösterilecek talep yok.'), findsOneWidget);
     expect(api.feedCalls, contains('/requests/mine'));
@@ -469,7 +482,7 @@ void main() {
       api.feeds['/requests/mine'] = response.future;
       await start(tester, stored: true);
       await tapTab(tester, 'Talepler');
-      await tester.tap(find.text('Benim Taleplerim'));
+      await tester.tap(myRequestsTab);
       await tester.pump();
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       response.complete([]);
@@ -477,12 +490,12 @@ void main() {
       expect(find.text('Gösterilecek talep yok.'), findsOneWidget);
 
       api.feeds['/requests/mine'] = [
-        {'urgency': 'LOW', 'status': 'DELIVERED', 'address': 'Yeni adres'},
+        {'urgency': 'LOW', 'status': 'MATCHED', 'address': 'Yeni adres'},
       ];
-      await tester.drag(find.byType(ListView), const Offset(0, 320));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 320));
       await tester.pumpAndSettle();
       expect(find.text('Yeni adres'), findsOneWidget);
-      expect(find.text('Teslim edildi'), findsOneWidget);
+      expect(find.text('Eşleşti'), findsOneWidget);
     },
   );
 
@@ -490,7 +503,7 @@ void main() {
   const blanket = {'code': 'BLANKET', 'name': 'Battaniye', 'unit': 'adet'};
 
   for (final role in ['ATTENDANT', 'VOLUNTEER']) {
-    testWidgets('$role ana sekmeleri güvenli alanın 16 dp altında başlar', (
+    testWidgets('$role ana sekmeleri güvenli alana uygun başlar', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
@@ -508,7 +521,8 @@ void main() {
         expect(find.byType(AppBar), findsNothing, reason: tab);
 
         final firstContent = switch (tab) {
-          'Talepler' || 'Görevler' => find.byType(SegmentedButton<bool>),
+          'Talepler' => openRequestsTab,
+          'Görevler' => find.byType(SegmentedButton<bool>),
           'Yeni Talep' => find.byWidgetPredicate(
             (widget) =>
                 widget is Semantics &&
@@ -528,6 +542,65 @@ void main() {
       }
     });
   }
+
+  testWidgets(
+    'talep sekmeleri zümrüt durum çubuğunun hemen altında başlar',
+    (tester) async {
+      final inset = defaultTargetPlatform == TargetPlatform.iOS ? 59.0 : 24.0;
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = FakeViewPadding(top: inset);
+      tester.view.viewPadding = tester.view.padding;
+      addTearDown(tester.view.reset);
+      await start(tester, stored: true);
+      await tapTab(tester, 'Talepler');
+
+      final screen = find.byType(RequestListScreen);
+      final statusBackground = find.ancestor(
+        of: screen,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is ColoredBox &&
+              widget.color == RequestListScreen.headerColor,
+        ),
+      );
+      final style = tester
+          .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+            find.ancestor(
+              of: screen,
+              matching: find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+            ),
+          )
+          .value;
+      final surface = find.ancestor(
+        of: openRequestsTab,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).borderRadius ==
+                  const BorderRadius.vertical(top: Radius.circular(26)),
+        ),
+      );
+      expect(tester.getTopLeft(statusBackground).dy, 0);
+      expect(style.statusBarColor, Colors.transparent);
+      expect(style.statusBarIconBrightness, Brightness.light);
+      expect(style.statusBarBrightness, Brightness.dark);
+      expect(tester.getTopLeft(surface).dy, inset);
+      expect(tester.getTopLeft(openRequestsTab).dy, inset + AppSpace.lg);
+      expect(
+        find.text('Talepler'),
+        findsOneWidget,
+      ); // Only the navigation label.
+      expect(
+        find.text('Yardım taleplerini görüntüleyin ve durumlarını takip edin.'),
+        findsNothing,
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 
   Future<void> field(WidgetTester tester, String label, String value) async {
     final labeled = find.byKey(ValueKey(label));
@@ -1403,10 +1476,19 @@ void main() {
         'contact_name': 'Örnek kişi',
         'contact_phone': null,
       });
+      api.feeds['/requests/open'] = [
+        {
+          'id': 42,
+          'urgency': 'MEDIUM',
+          'status': 'OPEN',
+          'address': 'Teslimat noktası',
+        },
+      ];
       pending.complete({'request_id': 42});
       await tester.pumpAndSettle();
       expect(find.text('Talep oluşturuldu. Talep no: 42'), findsOneWidget);
-      expect(find.text('Benim Taleplerim'), findsOneWidget);
+      expect(myRequestsTab, findsOneWidget);
+      expect(find.text('#TA-42'), findsOneWidget);
       expect(
         api.feedCalls.skip(baseline),
         containsAll(['/requests/open', '/requests/mine']),
@@ -1431,6 +1513,264 @@ void main() {
     ],
   };
 
+  Finder inRequestFilters(Finder matching) =>
+      find.descendant(of: find.byType(RequestFiltersSheet), matching: matching);
+
+  Future<void> tapRequestFilter(WidgetTester tester, String label) async {
+    final control = inRequestFilters(find.text(label));
+    await tester.ensureVisible(control);
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'talep sekmeleri yetkili kaynakla sınırlıdır ve teslimat filtresi isteğe bağlıdır',
+    (tester) async {
+      api.feeds['/requests/open'] = [
+        {...requestDetailFixture(81), 'address': 'Bölgedeki açık talep'},
+        {
+          ...requestDetailFixture(82),
+          'status': 'DELIVERED',
+          'address': 'Bölgedeki teslim edilen',
+        },
+      ];
+      api.feeds['/requests/mine'] = [
+        {...requestDetailFixture(91), 'address': 'Kendi açık talebim'},
+        {
+          ...requestDetailFixture(92),
+          'status': 'DELIVERED',
+          'address': 'Kendi teslim edilen talebim',
+        },
+      ];
+      await start(tester, stored: true);
+      await tapTab(tester, 'Talepler');
+      expect(find.text('Açık Talepler (1)'), findsOneWidget);
+      expect(find.text('Bölgedeki açık talep'), findsOneWidget);
+      expect(find.text('Bölgedeki teslim edilen'), findsNothing);
+      expect(find.text('Kendi açık talebim'), findsNothing);
+      await tester.tap(find.byTooltip('Talep filtreleri'));
+      await tester.pumpAndSettle();
+      expect(inRequestFilters(find.text('Teslim edildi')), findsNothing);
+      Navigator.of(tester.element(find.text('Filtrele ve sırala'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(myRequestsTab);
+      await tester.pumpAndSettle();
+      expect(find.text('Benim Taleplerim (1)'), findsOneWidget);
+      expect(find.text('Kendi açık talebim'), findsOneWidget);
+      expect(find.text('Bölgedeki açık talep'), findsNothing);
+      expect(find.text('Kendi teslim edilen talebim'), findsNothing);
+
+      await tester.tap(find.byTooltip('Talep filtreleri'));
+      await tester.pumpAndSettle();
+      await tapRequestFilter(tester, 'Teslim edildi');
+      await tapRequestFilter(tester, 'Yüksek');
+      await tapRequestFilter(tester, 'Filtreleri Uygula');
+      expect(find.text('Kendi teslim edilen talebim'), findsOneWidget);
+      expect(find.text('Kendi açık talebim'), findsNothing);
+      expect(find.text('Bölgedeki teslim edilen'), findsNothing);
+      expect(
+        api.feedCalls,
+        everyElement(anyOf('/requests/open', '/requests/mine')),
+      );
+
+      await tester.tap(find.byTooltip('Talep filtreleri, etkin filtreler var'));
+      await tester.pumpAndSettle();
+      await tapRequestFilter(tester, 'Temizle');
+      await tapRequestFilter(tester, 'Filtreleri Uygula');
+      expect(find.text('Kendi açık talebim'), findsOneWidget);
+      expect(find.text('Kendi teslim edilen talebim'), findsNothing);
+    },
+  );
+
+  testWidgets('filtre paneli dar ekranda büyük yazıyla kaydırılabilir', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await start(tester, stored: true);
+    await tapTab(tester, 'Talepler');
+    await tester.tap(myRequestsTab);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Talep filtreleri'));
+    await tester.pumpAndSettle();
+
+    final sheet = tester.widget<BottomSheet>(find.byType(BottomSheet));
+    expect(sheet.backgroundColor, Colors.white);
+    expect(
+      sheet.shape,
+      const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+    );
+    final handle = find.byKey(const ValueKey('request-filter-drag-handle'));
+    expect(tester.getSize(handle), const Size(36, 4));
+    expect(tester.getCenter(handle).dx, 160);
+    expect(find.text('Filtreleri Temizle'), findsNothing);
+
+    final low = inRequestFilters(find.widgetWithText(OutlinedButton, 'Düşük'));
+    final medium = inRequestFilters(
+      find.widgetWithText(OutlinedButton, 'Orta'),
+    );
+    final high = inRequestFilters(
+      find.widgetWithText(OutlinedButton, 'Yüksek'),
+    );
+    expect(tester.getTopLeft(low).dy, tester.getTopLeft(medium).dy);
+    expect(tester.getTopLeft(low).dx, 24);
+    expect(tester.getTopLeft(high).dy, greaterThan(tester.getTopLeft(low).dy));
+    expect(tester.getSize(low).height, greaterThanOrEqualTo(48));
+    await tapRequestFilter(tester, 'Düşük');
+    expect(
+      tester.widget<OutlinedButton>(low).style?.backgroundColor?.resolve({}),
+      const Color(0xFFE8F3E9),
+    );
+    await tapRequestFilter(tester, 'Orta');
+    expect(
+      tester.widget<OutlinedButton>(low).style?.backgroundColor?.resolve({}),
+      Colors.white,
+    );
+    expect(
+      tester.widget<OutlinedButton>(medium).style?.backgroundColor?.resolve({}),
+      const Color(0xFFEAF1FA),
+    );
+
+    final sort = find.byType(RadioGroup<RequestOrder>);
+    expect(
+      tester.widget<RadioGroup<RequestOrder>>(sort).groupValue,
+      RequestOrder.urgency,
+    );
+    await tapRequestFilter(tester, 'En yeni önce');
+    expect(
+      tester.widget<RadioGroup<RequestOrder>>(sort).groupValue,
+      RequestOrder.newest,
+    );
+    final notice = inRequestFilters(
+      find.text('Filtreler yüklenen sonuçlara uygulanır (en fazla 50 talep).'),
+    );
+    expect(
+      tester.getTopLeft(notice).dy,
+      greaterThan(
+        tester.getBottomLeft(inRequestFilters(find.text('En eski önce'))).dy,
+      ),
+    );
+    final apply = inRequestFilters(
+      find.widgetWithText(FilledButton, 'Filtreleri Uygula'),
+    );
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    expect(apply.hitTestable(), findsOneWidget);
+    expect(tester.getSize(apply).width, 272);
+    expect(tester.getSize(apply).height, greaterThanOrEqualTo(52));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Türkçe arama sonuçları, boş durum ve arama temizleme', (
+    tester,
+  ) async {
+    api.feeds['/requests/open'] = [
+      {...requestDetailFixture(41), 'address': 'IŞIKLI Mahallesi'},
+      {
+        ...requestDetailFixture(42),
+        'address': 'İzmir',
+        'description': 'Çadırın girişinde',
+      },
+    ];
+    await start(tester, stored: true);
+    await tapTab(tester, 'Talepler');
+    await tester.enterText(requestSearch, 'ışıklı');
+    await tester.pumpAndSettle();
+    expect(find.text('Açık Talepler (1)'), findsOneWidget);
+    expect(find.text('IŞIKLI Mahallesi'), findsOneWidget);
+    expect(find.text('İzmir'), findsNothing);
+    await tester.enterText(requestSearch, 'ÇADIRIN');
+    await tester.pumpAndSettle();
+    expect(find.text('İzmir'), findsOneWidget);
+    await tester.enterText(requestSearch, 'eşleşmeyen arama');
+    await tester.pumpAndSettle();
+    expect(find.text('Eşleşen talep bulunamadı.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Aramayı temizle'));
+    await tester.pumpAndSettle();
+    expect(find.text('Açık Talepler (2)'), findsOneWidget);
+    expect(
+      api.feedCalls,
+      everyElement(anyOf('/requests/open', '/requests/mine')),
+    );
+  });
+
+  testWidgets('talep listesi hatadan sonra tekrar yüklenebilir', (
+    tester,
+  ) async {
+    api.feeds['/requests/open'] = 503;
+    await start(tester, stored: true);
+    await tapTab(tester, 'Talepler');
+    expect(find.text('Liste yüklenemedi.'), findsOneWidget);
+    api.feeds['/requests/open'] = [requestDetailFixture(41)];
+    await tapVisible(tester, 'Tekrar Dene');
+    await tester.pumpAndSettle();
+    expect(find.text('#TA-41'), findsOneWidget);
+  });
+
+  for (final width in [320.0, 360.0, 412.0]) {
+    testWidgets(
+      '$width dp genişlikte büyük yazı ve klavyeyle talepler erişilebilir',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 640);
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        const address =
+            'Yıldırım Mahallesi, Turan Sokak, okulun karşısındaki sağlık noktası, Manisa';
+        api.feeds['/requests/open'] = [
+          {
+            ...requestDetailFixture(41),
+            'address': address,
+            'items': [
+              {
+                'code': 'BABY_SUPPLY',
+                'name': 'Bebek bakım ve temel hijyen destek paketi',
+                'quantity': 12,
+                'unit': 'paket',
+              },
+              {
+                'code': 'MEDICAL',
+                'name': 'İlk yardım kiti',
+                'quantity': 6,
+                'unit': 'adet',
+              },
+            ],
+          },
+        ];
+        await start(tester, stored: true);
+        await tapTab(tester, 'Talepler');
+        await tester.showKeyboard(requestSearch);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 270);
+        await tester.enterText(requestSearch, '41');
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(requestSearch);
+        await tester.pumpAndSettle();
+        expect(requestSearch.hitTestable(), findsOneWidget);
+        tester.testTextInput.hide();
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('İlk yardım kiti · 6 adet'),
+          150,
+          scrollable: requestScroll,
+        );
+        expect(find.text(address), findsOneWidget);
+        expect(
+          find.text('Bebek bakım ve temel hijyen destek paketi · 12 paket'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final mine in [false, true]) {
     testWidgets('talep kartı doğru kaydı açar ve listeyi korur (mine: $mine)', (
       tester,
@@ -1450,10 +1790,16 @@ void main() {
       await start(tester, stored: true);
       await tapTab(tester, 'Talepler');
       if (mine) {
-        await tester.tap(find.text('Benim Taleplerim'));
+        await tester.tap(myRequestsTab);
         await tester.pumpAndSettle();
       }
-      final list = find.byType(Scrollable);
+      await tester.enterText(requestSearch, 'Liste adresi');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Talep filtreleri'));
+      await tester.pumpAndSettle();
+      await tapRequestFilter(tester, 'En eski önce');
+      await tapRequestFilter(tester, 'Filtreleri Uygula');
+      final list = requestScroll;
       final row = find.text('Liste adresi $id');
       await tester.scrollUntilVisible(row, 250, scrollable: list);
       await Scrollable.ensureVisible(tester.element(row), alignment: 0.4);
@@ -1473,16 +1819,33 @@ void main() {
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(
-        tester
-            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-            .selected,
-        {mine},
-      );
-      expect(
         tester.state<ScrollableState>(list).position.pixels,
         closeTo(offset, 0.1),
       );
       expect(row.hitTestable(), findsOneWidget);
+      tester.state<ScrollableState>(list).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(requestSearch).controller?.text,
+        'Liste adresi',
+      );
+      final active = find.descendant(
+        of: mine ? myRequestsTab : openRequestsTab,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.selected == true,
+        ),
+      );
+      expect(active, findsOneWidget);
+      await tester.tap(find.byTooltip('Talep filtreleri, etkin filtreler var'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<RadioGroup<RequestOrder>>(
+              find.byType(RadioGroup<RequestOrder>),
+            )
+            .groupValue,
+        RequestOrder.oldest,
+      );
     });
   }
 
@@ -1537,7 +1900,7 @@ void main() {
 
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      expect(find.text('Açık Talepler'), findsOneWidget);
+      expect(openRequestsTab, findsOneWidget);
     },
   );
 

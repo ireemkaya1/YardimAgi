@@ -36,24 +36,33 @@ class RoleShell extends StatelessWidget {
     required this.tabs,
     required this.path,
     required this.child,
+    this.statusBarBackground,
   });
 
   final List<RoleTab> tabs;
   final String path;
   final Widget child;
+  final Color? statusBarBackground;
 
   @override
   Widget build(BuildContext context) {
     final index = tabs.indexWhere((tab) => tab.path == path);
     if (index < 0) return const SizedBox.shrink();
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
+      value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
+        statusBarIconBrightness: statusBarBackground == null
+            ? Brightness.dark
+            : Brightness.light,
+        statusBarBrightness: statusBarBackground == null
+            ? Brightness.light
+            : Brightness.dark,
       ),
       child: Scaffold(
-        body: SafeArea(bottom: false, child: child),
+        body: ColoredBox(
+          color: statusBarBackground ?? Colors.transparent,
+          child: SafeArea(bottom: false, child: child),
+        ),
         bottomNavigationBar: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

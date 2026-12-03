@@ -8,6 +8,7 @@ import '../features/auth/presentation/screens/login_screen.dart';
 import '../features/auth/presentation/screens/session_screen.dart';
 import '../features/coordination/presentation/screens/new_request_screen.dart';
 import '../features/coordination/presentation/screens/request_detail_screen.dart';
+import '../features/coordination/presentation/screens/request_list_screen.dart';
 import '../features/coordination/presentation/screens/work_home_screen.dart';
 import '../features/coordination/presentation/screens/work_list_screen.dart';
 import 'role_shell.dart';
@@ -72,11 +73,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state, child) {
           final user = ref.read(authControllerProvider).user;
           if (user == null) return const SizedBox.shrink();
+          final path = state.topRoute?.name == AppRouteNames.requestDetail
+              ? RoleTab.requests.path
+              : state.uri.path;
           return RoleShell(
             tabs: RoleTab.forRole(user.role),
-            path: state.topRoute?.name == AppRouteNames.requestDetail
-                ? RoleTab.requests.path
-                : state.uri.path,
+            path: path,
+            statusBarBackground: path == RoleTab.requests.path
+                ? RequestListScreen.headerColor
+                : null,
             child: child,
           );
         },
@@ -87,14 +92,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               name: tab.name,
               builder: (context, state) => switch (tab) {
                 RoleTab.home => const WorkHomeScreen(),
-                RoleTab.requests => WorkListScreen(
-                  isTask: false,
+                RoleTab.requests => RequestListScreen(
                   onRequestSelected: (id) => context.pushNamed<void>(
                     AppRouteNames.requestDetail,
                     pathParameters: {'requestId': '$id'},
                   ),
                 ),
-                RoleTab.tasks => const WorkListScreen(isTask: true),
+                RoleTab.tasks => const WorkListScreen(),
                 RoleTab.profile => const SessionScreen(),
                 RoleTab.newRequest => const NewRequestScreen(),
               },

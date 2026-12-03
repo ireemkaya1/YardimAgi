@@ -18,6 +18,8 @@ class WorkItem {
       urgency = json['urgency'] as String,
       status = json['status'] as String?,
       address = json['address'] as String?,
+      description = json['description'] as String?,
+      peopleNumber = json['people_number'] as int?,
       latitude = json['latitude'] as num?,
       longitude = json['longitude'] as num?,
       center = json['center_name'] as String?,
@@ -31,6 +33,8 @@ class WorkItem {
   final String urgency;
   final String? status;
   final String? address;
+  final String? description;
+  final int? peopleNumber;
   final num? latitude;
   final num? longitude;
   final String? center;

@@ -8,14 +8,7 @@ import '../widgets/work_card.dart';
 import '../work_providers.dart';
 
 class WorkListScreen extends ConsumerStatefulWidget {
-  const WorkListScreen({
-    super.key,
-    required this.isTask,
-    this.onRequestSelected,
-  });
-
-  final bool isTask;
-  final ValueChanged<int>? onRequestSelected;
+  const WorkListScreen({super.key});
 
   @override
   ConsumerState<WorkListScreen> createState() => _WorkListScreenState();
@@ -26,9 +19,7 @@ class _WorkListScreenState extends ConsumerState<WorkListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final feed = widget.isTask
-        ? (_mine ? WorkFeed.myTasks : WorkFeed.availableTasks)
-        : (_mine ? WorkFeed.myRequests : WorkFeed.openRequests);
+    final feed = _mine ? WorkFeed.myTasks : WorkFeed.availableTasks;
     final result = ref.watch(workFeedProvider(feed));
     return AppContent(
       child: Column(
@@ -42,20 +33,14 @@ class _WorkListScreenState extends ConsumerState<WorkListScreen> {
             ),
             child: SegmentedButton<bool>(
               expandedInsets: EdgeInsets.zero,
-              segments: [
+              segments: const [
                 ButtonSegment(
                   value: false,
-                  label: Text(
-                    widget.isTask ? 'Uygun Görevler' : 'Açık Talepler',
-                    textAlign: TextAlign.center,
-                  ),
+                  label: Text('Uygun Görevler', textAlign: TextAlign.center),
                 ),
                 ButtonSegment(
                   value: true,
-                  label: Text(
-                    widget.isTask ? 'Görevlerim' : 'Benim Taleplerim',
-                    textAlign: TextAlign.center,
-                  ),
+                  label: Text('Görevlerim', textAlign: TextAlign.center),
                 ),
               ],
               showSelectedIcon: false,
@@ -90,13 +75,9 @@ class _WorkListScreenState extends ConsumerState<WorkListScreen> {
                 ),
                 data: (items) => items.isEmpty
                     ? _message(
-                        AppStatePanel(
-                          title: widget.isTask
-                              ? 'Gösterilecek görev yok.'
-                              : 'Gösterilecek talep yok.',
-                          icon: widget.isTask
-                              ? Icons.assignment_outlined
-                              : Icons.inbox_outlined,
+                        const AppStatePanel(
+                          title: 'Gösterilecek görev yok.',
+                          icon: Icons.assignment_outlined,
                         ),
                       )
                     : ListView.builder(
@@ -109,18 +90,8 @@ class _WorkListScreenState extends ConsumerState<WorkListScreen> {
                           AppSpace.xl,
                         ),
                         itemCount: items.length,
-                        itemBuilder: (context, index) {
-                          final item = items[index];
-                          final id = item.requestId;
-                          final onRequestSelected = widget.onRequestSelected;
-                          return WorkCard(
-                            item: item,
-                            isTask: widget.isTask,
-                            onTap: id == null || onRequestSelected == null
-                                ? null
-                                : () => onRequestSelected(id),
-                          );
-                        },
+                        itemBuilder: (context, index) =>
+                            WorkCard(item: items[index], isTask: true),
                       ),
               ),
             ),
