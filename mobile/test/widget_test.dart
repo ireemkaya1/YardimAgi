@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:yardim_agi/core/theme/app_theme.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_locations.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_address.dart';
@@ -22,6 +23,8 @@ import 'package:yardim_agi/features/coordination/presentation/widgets/request_fi
 import 'package:yardim_agi/features/coordination/presentation/widgets/dashboard_request_group.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/quantity_selector.dart';
 import 'package:yardim_agi/features/auth/presentation/auth_controller.dart';
+import 'package:yardim_agi/features/auth/presentation/widgets/profile_content.dart';
+import 'package:yardim_agi/features/auth/presentation/widgets/profile_settings_sheet.dart';
 import 'package:yardim_agi/main.dart';
 import 'package:yardim_agi/features/coordination/data/work_repository.dart';
 import 'package:yardim_agi/features/coordination/presentation/work_providers.dart';
@@ -73,6 +76,8 @@ class _Api implements HttpClientAdapter {
   int profileCount = 0;
   String role = 'ATTENDANT';
   String profileName = 'Ayşe Yılmaz';
+  String profileEmail = 'ornek@eposta.com';
+  String profileCenter = 'Dayanışma Merkezi';
   bool centerless = false;
   final submissions = <Object?>[];
   Object creationResponse = {'request_id': 42};
@@ -97,7 +102,7 @@ class _Api implements HttpClientAdapter {
       loginCount++;
       expectSync(options.method, 'POST');
       expectSync(options.headers['Authorization'], isNull);
-      expectSync(options.data, containsPair('email', 'ornek@eposta.com'));
+      expectSync(options.data, containsPair('email', profileEmail));
       if (pendingLogin case final pending?) await pending.future;
       return rejectLogin
           ? json(401, {'detail': 'Unauthorized'})
@@ -105,8 +110,8 @@ class _Api implements HttpClientAdapter {
               'access_token': token,
               'token_type': 'bearer',
               'user_id': 1,
-              'full_name': 'Ayşe Yılmaz',
-              'role': 'ATTENDANT',
+              'full_name': profileName,
+              'role': role,
               'center_id': 2,
             });
     }
@@ -132,12 +137,9 @@ class _Api implements HttpClientAdapter {
         : json(200, {
             'id': 1,
             'full_name': profileName,
-            'email': 'ornek@eposta.com',
+            'email': profileEmail,
             'role': role,
-            if (!centerless) ...{
-              'center_id': 2,
-              'center_name': 'Dayanışma Merkezi',
-            },
+            if (!centerless) ...{'center_id': 2, 'center_name': profileCenter},
           });
   }
 
@@ -185,7 +187,7 @@ void main() {
 
   Future<void> submit(WidgetTester tester) async {
     final fields = find.byType(TextFormField);
-    await tester.enterText(fields.first, 'ornek@eposta.com');
+    await tester.enterText(fields.first, api.profileEmail);
     await tester.enterText(fields.last, String.fromCharCodes([97, 98, 99]));
     await tester.ensureVisible(loginButton);
     await tester.tap(loginButton);
@@ -202,6 +204,36 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Finder inProfileSheet(Finder matching) => find.descendant(
+    of: find.byType(ProfileSettingsSheet),
+    matching: matching,
+  );
+
+  Future<void> openProfileOption(WidgetTester tester, String label) async {
+    final tile = find.widgetWithText(ListTile, label);
+    await tester.scrollUntilVisible(
+      tile,
+      140,
+      scrollable: find.descendant(
+        of: find.byType(ProfileContent),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(tile.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileSettingsSheet), findsOneWidget);
+  }
+
+  Future<void> closeProfileOption(WidgetTester tester) async {
+    final close = inProfileSheet(find.widgetWithText(FilledButton, 'Kapat'));
+    await tester.ensureVisible(close);
+    await tester.pumpAndSettle();
+    await tester.tap(close.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileSettingsSheet), findsNothing);
+  }
+
   testWidgets('giriş, profil bilgilerini gösterir ve token saklanır', (
     tester,
   ) async {
@@ -211,7 +243,9 @@ void main() {
     await submit(tester);
     await tapTab(tester, 'Profil');
     expect(find.text('Ayşe Yılmaz'), findsOneWidget);
-    expect(find.text('Merkez: Dayanışma Merkezi'), findsOneWidget);
+    expect(find.text('Saha görevlisi'), findsOneWidget);
+    expect(find.text('Dayanışma Merkezi'), findsOneWidget);
+    expect(find.text('ornek@eposta.com'), findsNothing);
     expect(await storage.read(key: _key), api.token);
     expect(api.loginCount, 1);
   });
@@ -384,13 +418,340 @@ void main() {
   testWidgets('çıkış tokenı siler ve giriş ekranına döner', (tester) async {
     await start(tester, stored: true);
     await tapTab(tester, 'Profil');
-    expect(find.text('ornek@eposta.com'), findsOneWidget);
-    expect(find.text('Rol: Saha görevlisi'), findsOneWidget);
-    await tester.tap(find.text('Çıkış Yap'));
+    expect(find.text('Saha görevlisi'), findsOneWidget);
+    final logout = find.text('Çıkış Yap');
+    await tester.scrollUntilVisible(
+      logout,
+      160,
+      scrollable: find.descendant(
+        of: find.byType(ProfileContent),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final button = tester.widget<OutlinedButton>(
+      find.ancestor(
+        of: logout,
+        matching: find.byWidgetPredicate((widget) => widget is OutlinedButton),
+      ),
+    );
+    expect(button.style?.foregroundColor?.resolve({}), AppPalette.emerald);
+    expect(button.style?.side?.resolve({})?.color, AppPalette.emerald);
+    await tester.tap(logout);
     await tester.pumpAndSettle();
     expect(loginButton, findsOneWidget);
     expect(await storage.read(key: _key), isNull);
   });
+
+  testWidgets(
+    'merkezi olmayan görevli dar ekranda profil seçeneklerine ulaşır',
+    (tester) async {
+      api.centerless = true;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 620);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await start(tester, stored: true);
+      await tapTab(tester, 'Profil');
+      expect(find.text('Ayşe Yılmaz'), findsOneWidget);
+      expect(find.byIcon(Icons.account_balance_outlined), findsNothing);
+      final scrollable = find.descendant(
+        of: find.byType(ProfileContent),
+        matching: find.byType(Scrollable),
+      );
+      final support = find.widgetWithText(ListTile, 'Yardım ve Destek');
+      await tester.scrollUntilVisible(support, 180, scrollable: scrollable);
+      await tester.pumpAndSettle();
+      expect(support.hitTestable(), findsOneWidget);
+      final account = find.widgetWithText(ListTile, 'Hesap Bilgileri');
+      await tester.ensureVisible(account);
+      await tester.pumpAndSettle();
+      expect(account.hitTestable(), findsOneWidget);
+      await tester.tap(account.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('ornek@eposta.com'), findsOneWidget);
+      expect(find.text('Bağlı Merkez'), findsNothing);
+      await closeProfileOption(tester);
+      await openProfileOption(tester, 'Yardım ve Destek');
+      expect(
+        inProfileSheet(find.text('Sıkça Sorulan Sorular')),
+        findsOneWidget,
+      );
+      await closeProfileOption(tester);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets('profil ayarları yerel panelleri API çağrısı yapmadan açar', (
+    tester,
+  ) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'YardımAğı',
+      packageName: 'yardim_agi',
+      version: '4.2.7',
+      buildNumber: '32',
+      buildSignature: '',
+    );
+    await start(tester, stored: true);
+    await tapTab(tester, 'Profil');
+    final feeds = [...api.feedCalls];
+    final profileCount = api.profileCount;
+    final profile = find.byType(ProfileContent);
+    final avatar = find.byType(CircleAvatar);
+    final name = find.text('Ayşe Yılmaz');
+    expect(tester.getSize(avatar), const Size(88, 88));
+    expect(tester.getCenter(avatar).dx, tester.getCenter(name).dx);
+    expect(
+      tester.getBottomLeft(avatar).dy,
+      lessThan(tester.getTopLeft(name).dy),
+    );
+    expect(
+      find.descendant(of: profile, matching: find.text('Profil')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: profile, matching: find.text('Ayarlar')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: profile, matching: find.byType(Card)),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widgetList<ListTile>(
+            find.descendant(of: profile, matching: find.byType(ListTile)),
+          )
+          .map((tile) => (tile.title! as Text).data),
+      [
+        'Hesap Bilgileri',
+        'Bildirim Ayarları',
+        'Dil',
+        'Hakkında',
+        'Yardım ve Destek',
+      ],
+    );
+    expect(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'Dil'),
+        matching: find.text('Türkçe'),
+      ),
+      findsOneWidget,
+    );
+    for (final (label, expected) in [
+      ('Hesap Bilgileri', 'ornek@eposta.com'),
+      (
+        'Bildirim Ayarları',
+        'Uygulama içi bildirim hizmeti şu anda etkin değil.',
+      ),
+      ('Dil', 'Türkçe'),
+      ('Hakkında', 'Afet ve Yardım Koordinasyon Platformu'),
+      ('Yardım ve Destek', 'Sıkça Sorulan Sorular'),
+    ]) {
+      await openProfileOption(tester, label);
+      expect(inProfileSheet(find.text(expected)), findsOneWidget);
+      expect(
+        inProfileSheet(find.text('Bu özellik yakında eklenecek.')),
+        findsNothing,
+      );
+      expect(inProfileSheet(find.text('Yakında')), findsNothing);
+      expect(inProfileSheet(find.text('Yakında.')), findsNothing);
+      if (label == 'Hesap Bilgileri') {
+        for (final value in [
+          'Ayşe Yılmaz',
+          'Saha görevlisi',
+          'Ad Soyad',
+          'Bağlı Merkez',
+          'Dayanışma Merkezi',
+        ]) {
+          expect(inProfileSheet(find.text(value)), findsOneWidget);
+        }
+      }
+      if (label == 'Dil') {
+        expect(inProfileSheet(find.text('Uygulama Dili')), findsOneWidget);
+        expect(
+          inProfileSheet(
+            find.text('Uygulama şu anda Türkçe dil desteği sunmaktadır.'),
+          ),
+          findsOneWidget,
+        );
+        final english = tester.widget<ListTile>(
+          find.widgetWithText(ListTile, 'English'),
+        );
+        expect(english.enabled, isFalse);
+        final selected = inProfileSheet(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics && widget.properties.selected == true,
+          ),
+        );
+        expect(
+          find.descendant(of: selected, matching: find.text('Türkçe')),
+          findsOneWidget,
+        );
+      }
+      if (label == 'Hakkında') {
+        for (final value in [
+          'YardımAğı',
+          'Manisa Celal Bayar Üniversitesi',
+          'Yazılım Mühendisliği',
+          'Profesyonel Yazılım Mühendisliği Uygulamaları Projesi',
+          'Sürüm 4.2.7',
+        ]) {
+          expect(inProfileSheet(find.text(value)), findsOneWidget);
+        }
+        expect(
+          inProfileSheet(
+            find.textContaining(
+              'afet bölgelerindeki ihtiyaçların belirlenmesi',
+            ),
+          ),
+          findsOneWidget,
+        );
+      }
+      await closeProfileOption(tester);
+    }
+    expect(api.feedCalls, feeds);
+    expect(api.profileCount, profileCount);
+    expect(api.loginCount, 0);
+    expect(await storage.read(key: _key), api.token);
+  });
+
+  testWidgets(
+    'açık hesap paneli çıkışta kapanır ve sonraki hesabın verileri gösterilir',
+    (tester) async {
+      final container = await start(tester, stored: true);
+      await tapTab(tester, 'Profil');
+      await openProfileOption(tester, 'Hesap Bilgileri');
+      for (final value in [
+        'Ayşe Yılmaz',
+        'ornek@eposta.com',
+        'Saha görevlisi',
+        'Dayanışma Merkezi',
+      ]) {
+        expect(inProfileSheet(find.text(value)), findsOneWidget);
+      }
+
+      await container.read(authControllerProvider.notifier).logout();
+      await tester.pumpAndSettle();
+      expect(loginButton, findsOneWidget);
+      expect(find.byType(ProfileSettingsSheet), findsNothing);
+      expect(find.text('ornek@eposta.com'), findsNothing);
+      expect(await storage.read(key: _key), isNull);
+
+      api = _Api(UniqueKey().toString())
+        ..profileName = 'Deniz Yıldız'
+        ..profileEmail = 'deniz@eposta.com'
+        ..profileCenter = 'Kıyı Koordinasyon Merkezi'
+        ..role = 'VOLUNTEER';
+      container.read(apiClientProvider).httpClientAdapter = api;
+      await submit(tester);
+      await tapTab(tester, 'Profil');
+      expect(find.text('Deniz Yıldız'), findsOneWidget);
+      await openProfileOption(tester, 'Hesap Bilgileri');
+      for (final value in [
+        'Deniz Yıldız',
+        'deniz@eposta.com',
+        'Gönüllü',
+        'Kıyı Koordinasyon Merkezi',
+      ]) {
+        expect(inProfileSheet(find.text(value)), findsOneWidget);
+      }
+      for (final value in [
+        'Ayşe Yılmaz',
+        'ornek@eposta.com',
+        'Saha görevlisi',
+        'Dayanışma Merkezi',
+      ]) {
+        expect(find.text(value), findsNothing);
+      }
+      expect(await storage.read(key: _key), api.token);
+    },
+  );
+
+  for (final role in ['ATTENDANT', 'VOLUNTEER']) {
+    testWidgets('$role bildirim ve açılır yardım içeriği rolüne uygundur', (
+      tester,
+    ) async {
+      api.role = role;
+      await start(tester, stored: true);
+      await tapTab(tester, 'Profil');
+      final feeds = [...api.feedCalls];
+      final isAttendant = role == 'ATTENDANT';
+      await openProfileOption(tester, 'Bildirim Ayarları');
+      expect(
+        inProfileSheet(
+          find.text('Uygulama içi bildirim hizmeti şu anda etkin değil.'),
+        ),
+        findsOneWidget,
+      );
+      final controls = tester.widgetList<SwitchListTile>(
+        inProfileSheet(find.byType(SwitchListTile)),
+      );
+      expect(controls.map((tile) => (tile.title! as Text).data), [
+        isAttendant ? 'Talep durumu bildirimleri' : 'Görev bildirimleri',
+        'Teslimat bildirimleri',
+      ]);
+      expect(
+        controls.every(
+          (control) => !control.value && control.onChanged == null,
+        ),
+        isTrue,
+      );
+      await closeProfileOption(tester);
+
+      await openProfileOption(tester, 'Yardım ve Destek');
+      const createRequest = 'Nasıl yardım talebi oluşturabilirim?';
+      const availableTasks = 'Uygun görevleri nereden görebilirim?';
+      expect(
+        inProfileSheet(find.text(isAttendant ? availableTasks : createRequest)),
+        findsNothing,
+      );
+      expect(
+        inProfileSheet(find.text('Taleplerimin durumunu nasıl takip ederim?')),
+        isAttendant ? findsOneWidget : findsNothing,
+      );
+      expect(
+        inProfileSheet(find.text('Teslimat konumu nasıl belirlenir?')),
+        isAttendant ? findsOneWidget : findsNothing,
+      );
+      expect(
+        inProfileSheet(
+          find.text('Bana atanan görevleri nereden takip ederim?'),
+        ),
+        isAttendant ? findsNothing : findsOneWidget,
+      );
+      expect(
+        inProfileSheet(find.text('Hesap bilgilerimi nasıl güncellerim?')),
+        findsOneWidget,
+      );
+      final question = inProfileSheet(
+        find.text(isAttendant ? createRequest : availableTasks),
+      );
+      final answer = inProfileSheet(
+        find.text(
+          isAttendant
+              ? 'Yeni Talep sekmesinden ihtiyaçları, teslimat konumunu ve talep detaylarını girerek yardım talebi oluşturabilirsiniz.'
+              : 'Görevler ekranındaki Uygun Görevler sekmesinde listelenen görevleri inceleyebilirsiniz.',
+        ),
+      );
+      expect(answer, findsNothing);
+      await tester.tap(question);
+      await tester.pumpAndSettle();
+      expect(answer, findsOneWidget);
+      await tester.tap(question);
+      await tester.pumpAndSettle();
+      expect(answer, findsNothing);
+      await closeProfileOption(tester);
+      expect(api.feedCalls, feeds);
+    });
+  }
 
   testWidgets('görevli açık talepleri ve kendi taleplerini görüntüler', (
     tester,
@@ -472,6 +833,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Görevleri Gör'), findsOneWidget);
     expect(find.text('Talebi Oluştur'), findsNothing);
+    await tapTab(tester, 'Profil');
+    expect(find.text('Gönüllü'), findsOneWidget);
+    expect(find.byType(ProfileContent), findsOneWidget);
     expect(api.feedCalls, everyElement(startsWith('/tasks/')));
   });
 
@@ -539,6 +903,10 @@ void main() {
 
         final firstContent = switch (tab) {
           'Ana Sayfa' when role == 'ATTENDANT' => find.text('Hoş geldiniz'),
+          'Profil' => find.descendant(
+            of: find.byType(ProfileContent),
+            matching: find.byType(CircleAvatar),
+          ),
           'Talepler' => openRequestsTab,
           'Görevler' => find.byType(SegmentedButton<bool>),
           'Yeni Talep' => find.byWidgetPredicate(
@@ -556,7 +924,8 @@ void main() {
             ),
           ),
         };
-        expect(tester.getTopLeft(firstContent).dy, 40, reason: tab);
+        final expectedTop = tab == 'Profil' ? 48 : 40;
+        expect(tester.getTopLeft(firstContent).dy, expectedTop, reason: tab);
       }
     });
   }
