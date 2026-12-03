@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_surfaces.dart';
+import '../../domain/auth_user.dart';
 import '../auth_controller.dart';
+import '../widgets/profile_content.dart';
 
 class SessionScreen extends ConsumerWidget {
   const SessionScreen({super.key, this.admin = false});
@@ -33,6 +35,14 @@ class SessionScreen extends ConsumerWidget {
         ),
       );
     }
+    final onLogout = state.status == AuthStatus.authenticated
+        ? ref.read(authControllerProvider.notifier).logout
+        : null;
+    if (!admin &&
+        (user.role == UserRole.attendant || user.role == UserRole.volunteer)) {
+      return ProfileContent(user: user, onLogout: onLogout);
+    }
+
     final type = Theme.of(context).textTheme;
     final content = AppContent(
       child: ListView(
@@ -120,9 +130,7 @@ class SessionScreen extends ConsumerWidget {
           ],
           const SizedBox(height: AppSpace.xl),
           OutlinedButton.icon(
-            onPressed: state.status == AuthStatus.authenticated
-                ? ref.read(authControllerProvider.notifier).logout
-                : null,
+            onPressed: onLogout,
             icon: const Icon(Icons.logout_rounded),
             label: const Text('Çıkış Yap'),
           ),
