@@ -9,6 +9,8 @@ import '../../data/work_repository.dart';
 import '../request_list_filters.dart';
 import '../widgets/request_filters_sheet.dart';
 import '../widgets/request_list_card.dart';
+import '../widgets/work_filters_sheet.dart';
+import '../widgets/work_list_controls.dart';
 import '../work_providers.dart';
 
 class RequestListScreen extends ConsumerStatefulWidget {
@@ -43,20 +45,9 @@ class _RequestListScreenState extends ConsumerState<RequestListScreen> {
   Future<void> _pickFilters() async {
     FocusScope.of(context).unfocus();
     final feed = _feed;
-    final selected = await showModalBottomSheet<RequestListFilters>(
-      context: context,
-      useRootNavigator: true,
-      useSafeArea: true,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      showDragHandle: false,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppRadius.sheet),
-        ),
-      ),
-      constraints: const BoxConstraints(maxWidth: AppSpace.contentWidth),
-      builder: (context) => RequestFiltersSheet(
+    final selected = await showWorkFilters<RequestListFilters>(
+      context,
+      (context) => RequestFiltersSheet(
         filters: _filters[feed]!,
         statuses: feed == WorkFeed.openRequests
             ? const [RequestStatus.open, RequestStatus.matched]
@@ -99,55 +90,33 @@ class _RequestListScreenState extends ConsumerState<RequestListScreen> {
                 padding: const EdgeInsets.all(AppSpace.lg),
                 child: Column(
                   children: [
-                    DecoratedBox(
-                      decoration: const ShapeDecoration(
-                        color: AppPalette.mint,
-                        shape: StadiumBorder(),
-                      ),
-                      child: IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _RequestTab(
-                              key: const ValueKey(WorkFeed.openRequests),
-                              label: 'Açık Talepler',
-                              count: visibleOpen?.length,
-                              selected: !isMine,
-                              onTap: () => _selectFeed(WorkFeed.openRequests),
-                            ),
-                            _RequestTab(
-                              key: const ValueKey(WorkFeed.myRequests),
-                              label: 'Benim Taleplerim',
-                              count: visibleMine?.length,
-                              selected: isMine,
-                              onTap: () => _selectFeed(WorkFeed.myRequests),
-                            ),
-                          ],
+                    WorkListTabs(
+                      tabs: [
+                        WorkListTab(
+                          key: const ValueKey(WorkFeed.openRequests),
+                          label: 'Açık Talepler',
+                          count: visibleOpen?.length,
+                          selected: !isMine,
+                          onTap: () => _selectFeed(WorkFeed.openRequests),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpace.md),
-                    Row(
-                      children: [
-                        Expanded(child: _searchField(query)),
-                        const SizedBox(width: AppSpace.sm),
-                        IconButton.filledTonal(
-                          tooltip: filters.isDefault
-                              ? 'Talep filtreleri'
-                              : 'Talep filtreleri, etkin filtreler var',
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size.square(48),
-                            backgroundColor: filters.isDefault
-                                ? AppPalette.mint
-                                : AppPalette.emerald,
-                            foregroundColor: filters.isDefault
-                                ? AppPalette.emerald
-                                : Colors.white,
-                          ),
-                          onPressed: _pickFilters,
-                          icon: const Icon(Icons.filter_alt_outlined),
+                        WorkListTab(
+                          key: const ValueKey(WorkFeed.myRequests),
+                          label: 'Benim Taleplerim',
+                          count: visibleMine?.length,
+                          selected: isMine,
+                          onTap: () => _selectFeed(WorkFeed.myRequests),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: AppSpace.md),
+                    WorkListSearchBar(
+                      searchKey: const ValueKey('request-search'),
+                      controller: _search,
+                      hint: 'Talep ara (açıklama, numara…)',
+                      filterLabel: 'Talep filtreleri',
+                      hasFilters: !filters.isDefault,
+                      onSearchChanged: () => setState(() {}),
+                      onFilterPressed: _pickFilters,
                     ),
                   ],
                 ),
@@ -222,92 +191,9 @@ class _RequestListScreenState extends ConsumerState<RequestListScreen> {
     setState(() => _feed = feed);
   }
 
-  Widget _searchField(String query) {
-    const border = OutlineInputBorder(
-      borderRadius: BorderRadius.all(Radius.circular(AppRadius.sheet)),
-      borderSide: BorderSide(color: AppPalette.mintOutline),
-    );
-    return TextField(
-      key: const ValueKey('request-search'),
-      controller: _search,
-      textInputAction: TextInputAction.search,
-      onChanged: (_) => setState(() {}),
-      decoration: InputDecoration(
-        hintText: 'Talep ara (açıklama, numara…)',
-        isDense: true,
-        constraints: const BoxConstraints(minHeight: 48),
-        contentPadding: const EdgeInsets.symmetric(vertical: AppSpace.sm),
-        enabledBorder: border,
-        focusedBorder: border.copyWith(
-          borderSide: const BorderSide(color: AppPalette.emerald, width: 1.5),
-        ),
-        fillColor: AppPalette.softMint,
-        prefixIcon: const Icon(Icons.search_rounded, color: AppPalette.emerald),
-        suffixIcon: query.isEmpty
-            ? null
-            : IconButton(
-                tooltip: 'Aramayı temizle',
-                onPressed: () => setState(_search.clear),
-                icon: const Icon(Icons.close_rounded),
-              ),
-      ),
-    );
-  }
-
   Widget _state(Widget panel) => SliverToBoxAdapter(
     child: AppContent(
       child: Padding(padding: const EdgeInsets.all(AppSpace.xl), child: panel),
-    ),
-  );
-}
-
-class _RequestTab extends StatelessWidget {
-  static const _selectedBackground = Color(0xFF056347);
-
-  const _RequestTab({
-    super.key,
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final int? count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: Semantics(
-      selected: selected,
-      button: true,
-      child: Material(
-        color: selected ? _selectedBackground : Colors.transparent,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpace.sm,
-                vertical: AppSpace.xs,
-              ),
-              child: Center(
-                child: Text(
-                  count == null ? label : '$label ($count)',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: selected ? Colors.white : AppPalette.ink,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     ),
   );
 }

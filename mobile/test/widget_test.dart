@@ -24,6 +24,8 @@ import 'package:yardim_agi/features/coordination/presentation/widgets/request_fi
 import 'package:yardim_agi/features/coordination/presentation/widgets/dashboard_request_group.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/quantity_selector.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/volunteer_dashboard_cards.dart';
+import 'package:yardim_agi/features/coordination/presentation/widgets/volunteer_task_card.dart';
+import 'package:yardim_agi/features/coordination/presentation/widgets/work_list_controls.dart';
 import 'package:yardim_agi/features/auth/presentation/auth_controller.dart';
 import 'package:yardim_agi/features/auth/presentation/widgets/profile_content.dart';
 import 'package:yardim_agi/features/auth/presentation/widgets/profile_settings_sheet.dart';
@@ -205,6 +207,9 @@ void main() {
   final loginButton = find.widgetWithText(FilledButton, 'Giriş Yap');
   final openRequestsTab = find.byKey(const ValueKey(WorkFeed.openRequests));
   final myRequestsTab = find.byKey(const ValueKey(WorkFeed.myRequests));
+  final availableTaskTab = find.byKey(const ValueKey('task-tab-available'));
+  final personalTaskTab = find.byKey(const ValueKey('task-tab-personal'));
+  final taskSearch = find.byKey(const ValueKey('task-search'));
   final requestSearch = find.byKey(const ValueKey('request-search'));
   Finder summaryCard(RequestListShortcut shortcut) =>
       find.byKey(ValueKey(shortcut));
@@ -875,9 +880,9 @@ void main() {
     );
     await tapTab(tester, 'Görevler');
     expect(find.text('Merkez: Alım Merkezi'), findsOneWidget);
-    expect(find.text('Teslimat noktası: Teslimat Mahallesi'), findsOneWidget);
+    expect(find.text('Teslimat Mahallesi'), findsOneWidget);
     expect(find.textContaining('Gizli'), findsNothing);
-    await tester.tap(find.text('Görevlerim'));
+    await tester.tap(personalTaskTab);
     await tester.pumpAndSettle();
     expect(find.text('Liste yüklenemedi.'), findsOneWidget);
     api.feeds['/tasks/mine'] = [];
@@ -900,6 +905,300 @@ void main() {
     expect(find.byType(ProfileContent), findsOneWidget);
     expect(api.feedCalls, everyElement(startsWith('/tasks/')));
   });
+
+  testWidgets('görevli gönüllü listesi bağlantısıyla görev verisi alamaz', (
+    tester,
+  ) async {
+    final container = await start(tester, stored: true);
+    container.read(appRouterProvider).go('/tasks?view=mine');
+    await tester.pumpAndSettle();
+    expect(find.byType(AttendantHomeScreen), findsOneWidget);
+    expect(availableTaskTab, findsNothing);
+    expect(personalTaskTab, findsNothing);
+    expect(api.taskCalls, isEmpty);
+  });
+
+  Future<void> pickTaskFilters(
+    WidgetTester tester,
+    List<String> options, {
+    bool active = false,
+  }) async {
+    await tester.tap(
+      find.byTooltip(
+        active ? 'Görev filtreleri, etkin filtreler var' : 'Görev filtreleri',
+      ),
+    );
+    await tester.pumpAndSettle();
+    final sheet = find.byType(BottomSheet);
+    expect(
+      find.descendant(of: sheet, matching: find.textContaining('50 talep')),
+      findsNothing,
+    );
+    for (final label in [...options, 'Filtreleri Uygula']) {
+      final control = find.descendant(of: sheet, matching: find.text(label));
+      await tester.ensureVisible(control);
+      await tester.pumpAndSettle();
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+    }
+  }
+
+  testWidgets(
+    'uygun görev kartları gerçek alanları ve arama sonuç sayılarını gösterir',
+    (tester) async {
+      api.role = 'VOLUNTEER';
+      api.feeds['/tasks/available'] = [
+        {
+          ..._availableTask(8, 'HIGH'),
+          'address': 'IŞIKLI Mahallesi',
+          'center_name': 'İZMİR Yardım Merkezi',
+        },
+        {..._availableTask(81, 'LOW'), 'items': []},
+      ];
+      await start(tester, stored: true);
+      await tapTab(tester, 'Görevler');
+      expect(find.text('Uygun Görevler (2)'), findsOneWidget);
+      expect(find.text('Görevlerim (0)'), findsOneWidget);
+      expect(find.text('IŞIKLI Mahallesi'), findsOneWidget);
+      expect(find.text('#TA-8'), findsOneWidget);
+      expect(find.text('Merkez: İZMİR Yardım Merkezi'), findsOneWidget);
+      expect(
+        find.text('Merkez–teslimat (kuş uçuşu) · 4,1\u00a0km'),
+        findsNWidgets(2),
+      );
+      expect(find.text('Su · 5 litre'), findsOneWidget);
+      expect(find.text('8 kişi'), findsNWidgets(2));
+      expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
+      for (final query in ['#TA-8', 'ta-8', 'ışıklı', 'izmir', 'BATTANİYE']) {
+        await tester.enterText(taskSearch, query);
+        await tester.pump();
+        expect(find.text('Uygun Görevler (1)'), findsOneWidget, reason: query);
+        expect(
+          find.descendant(
+            of: find.byType(VolunteerTaskCard),
+            matching: find.text('#TA-8'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('#TA-81'), findsNothing);
+      }
+      await tester.enterText(taskSearch, 'Karşılığı yok');
+      await tester.pump();
+      expect(find.text('Eşleşen görev bulunamadı.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Aramayı temizle'));
+      await tester.pumpAndSettle();
+      expect(find.text('Uygun Görevler (2)'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'görev durumu geçmişi açar ve iki sekmenin filtreleri bağımsız kalır',
+    (tester) async {
+      api.role = 'VOLUNTEER';
+      api.feeds.addAll({
+        '/tasks/available': [
+          {..._availableTask(12, 'CRITICAL'), 'distance_km': 10},
+          {..._availableTask(14, 'HIGH'), 'distance_km': 1.7},
+        ],
+        '/tasks/mine': [_personalTask(16, 'IN_TRANSIT')],
+        '/tasks/mine?active_only=false': [
+          _personalTask(16, 'IN_TRANSIT'),
+          {
+            ..._personalTask(
+              18,
+              'DELIVERED',
+              deliveredAt: DateTime.utc(2026, 6, 8),
+            ),
+            'prepared_at': '2026-06-07T10:00:00Z',
+            'picked_up_at': '2026-06-07T11:00:00Z',
+          },
+          {
+            ..._personalTask(20, 'CANCELLED'),
+            'cancelled_at': '2026-06-10T14:00:00+03:00',
+          },
+        ],
+      });
+      await start(tester, stored: true);
+      await tapTab(tester, 'Görevler');
+      const history = '/tasks/mine?active_only=false';
+      final historyBefore = api.taskCalls
+          .where((path) => path == history)
+          .length;
+      await pickTaskFilters(tester, [
+        'Merkezden teslimata en kısa kuş uçuşu mesafe',
+      ]);
+      expect(
+        tester.getTopLeft(find.text('#TA-14')).dy,
+        lessThan(tester.getTopLeft(find.text('#TA-12')).dy),
+      );
+      await pickTaskFilters(tester, ['Kritik'], active: true);
+      expect(find.text('Uygun Görevler (1)'), findsOneWidget);
+      expect(find.text('#TA-12'), findsOneWidget);
+      await tester.tap(personalTaskTab);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Görev filtreleri'), findsOneWidget);
+      expect(find.text('Görevlerim (1)'), findsOneWidget);
+      expect(find.text('Yolda'), findsOneWidget);
+      expect(find.text('#TA-18'), findsNothing);
+      expect(find.text('#TA-20'), findsNothing);
+      expect(
+        api.taskCalls.where((path) => path == history),
+        hasLength(historyBefore),
+      );
+      await pickTaskFilters(tester, ['Teslim edildi', 'En yeni önce']);
+      expect(find.text('#TA-18'), findsOneWidget);
+      expect(find.text('#TA-1018'), findsNothing);
+      expect(find.text('#TA-16'), findsNothing);
+      expect(find.textContaining('kuş uçuşu'), findsNothing);
+      for (final label in [
+        'Atanma:',
+        'Hazırlanma:',
+        'Merkezden alım:',
+        'Teslim:',
+      ]) {
+        expect(find.textContaining(label), findsOneWidget);
+      }
+      await tester.tap(availableTaskTab);
+      await tester.pumpAndSettle();
+      expect(find.text('#TA-12'), findsOneWidget);
+      expect(find.text('#TA-14'), findsNothing);
+      await tester.tap(personalTaskTab);
+      await tester.pumpAndSettle();
+      expect(find.text('#TA-18'), findsOneWidget);
+      await pickTaskFilters(tester, ['İptal edildi'], active: true);
+      expect(find.text('#TA-20'), findsOneWidget);
+      expect(find.textContaining('İptal:'), findsOneWidget);
+      expect(
+        api.taskCalls.where((path) => path == history),
+        hasLength(historyBefore + 1),
+      );
+      await pickTaskFilters(tester, ['Temizle'], active: true);
+      expect(find.text('#TA-16'), findsOneWidget);
+      expect(find.text('#TA-20'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'görev listesi yükleme ve hatada sayı göstermez, tekrar dener ve yenilenir',
+    (tester) async {
+      final pending = Completer<Object>();
+      api.role = 'VOLUNTEER';
+      api.feeds['/tasks/available'] = pending.future;
+      await start(tester, stored: true, settle: false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Görevler'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Yükleniyor'), findsOneWidget);
+      expect(find.text('Uygun Görevler'), findsOneWidget);
+      expect(find.text('Uygun Görevler (0)'), findsNothing);
+      pending.complete(500);
+      await tester.pumpAndSettle();
+      expect(find.text('Liste yüklenemedi.'), findsOneWidget);
+      expect(find.text('Uygun Görevler (0)'), findsNothing);
+      api.feeds['/tasks/available'] = [];
+      await tester.tap(find.text('Tekrar Dene'));
+      await tester.pumpAndSettle();
+      expect(find.text('Uygun Görevler (0)'), findsOneWidget);
+      expect(find.text('Gösterilecek görev yok.'), findsOneWidget);
+      api.feeds['/tasks/available'] = [_availableTask(15, 'HIGH')];
+      final callsBefore = api.taskCalls.length;
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      expect(api.taskCalls.skip(callsBefore), ['/tasks/available']);
+      expect(find.text('Uygun Görevler (1)'), findsOneWidget);
+      expect(find.text('#TA-15'), findsOneWidget);
+    },
+  );
+
+  testWidgets('hesap değişince kişisel görevler önceki oturumdan kalmaz', (
+    tester,
+  ) async {
+    api.role = 'VOLUNTEER';
+    api.feeds['/tasks/mine'] = [_personalTask(19, 'PREPARING')];
+    final container = await start(tester, stored: true);
+    await tapTab(tester, 'Görevler');
+    await tester.tap(personalTaskTab);
+    await tester.pumpAndSettle();
+    expect(find.text('#TA-19'), findsOneWidget);
+    await container.read(authControllerProvider.notifier).logout();
+    await tester.pumpAndSettle();
+    api = _Api(UniqueKey().toString())..role = 'VOLUNTEER';
+    api.feeds['/tasks/mine'] = [_personalTask(23, 'ASSIGNED')];
+    container.read(apiClientProvider).httpClientAdapter = api;
+    await submit(tester);
+    await tapTab(tester, 'Görevler');
+    await tester.tap(personalTaskTab);
+    await tester.pumpAndSettle();
+    expect(find.text('#TA-19'), findsNothing);
+    expect(find.text('#TA-23'), findsOneWidget);
+    expect(find.text('Görev üstlenildi'), findsOneWidget);
+  });
+
+  for (final width in [320.0, 360.0, 412.0]) {
+    testWidgets(
+      'görev listesi $width dp, büyük metin ve güvenli alanda sığar',
+      (tester) async {
+        final inset = defaultTargetPlatform == TargetPlatform.iOS ? 59.0 : 26.0;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 720);
+        tester.view.padding = FakeViewPadding(top: inset, bottom: 24);
+        tester.view.viewPadding = tester.view.padding;
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        api.role = 'VOLUNTEER';
+        api.feeds['/tasks/available'] = [
+          {
+            ..._availableTask(81, 'CRITICAL'),
+            'address':
+                'Yıldırım Mahallesi, Turan Sokak, sağlık çadırının yanındaki ikinci giriş',
+          },
+        ];
+        await start(tester, stored: true);
+        await tapTab(tester, 'Görevler');
+        final top = tester.getTopLeft(availableTaskTab).dy;
+        expect(top, inset + AppSpace.lg);
+        expect(tester.getTopLeft(taskSearch).dy, greaterThan(top));
+        expect(
+          tester.getTopLeft(find.byType(VolunteerTaskCard)).dy,
+          greaterThan(tester.getBottomLeft(taskSearch).dy),
+        );
+        final overlay = tester
+            .widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+              find
+                  .ancestor(
+                    of: taskSearch,
+                    matching: find.byType(
+                      AnnotatedRegion<SystemUiOverlayStyle>,
+                    ),
+                  )
+                  .first,
+            )
+            .value;
+        expect(overlay.statusBarIconBrightness, Brightness.dark);
+        expect(overlay.statusBarBrightness, Brightness.light);
+        expect(overlay.statusBarColor, Colors.transparent);
+        expect(find.byType(NavigationDestination), findsNWidgets(3));
+        await tester.enterText(taskSearch, 'Yıldırım');
+        tester.view.viewInsets = const FakeViewPadding(bottom: 270);
+        await tester.pumpAndSettle();
+        expect(find.text('Uygun Görevler (1)'), findsOneWidget);
+        tester.view.viewInsets = FakeViewPadding.zero;
+        await tester.pumpAndSettle();
+        await pickTaskFilters(tester, [
+          'Merkezden teslimata en kısa kuş uçuşu mesafe',
+        ]);
+        expect(find.text('Filtrele ve sırala'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+  }
 
   Finder volunteerCount(String title, String value) => find.descendant(
     of: find.byKey(ValueKey(title)),
@@ -990,26 +1289,13 @@ void main() {
 
       await tester.tap(find.text('Aktif Görevim'));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-            .selected,
-        {true},
-      );
-      expect(
-        find.text('Teslimat noktası: Kişisel görev teslimat adresi'),
-        findsOneWidget,
-      );
+      expect(tester.widget<WorkListTab>(personalTaskTab).selected, isTrue);
+      expect(find.text('Kişisel görev teslimat adresi'), findsOneWidget);
       await tapTab(tester, 'Ana Sayfa');
       await tester.tap(find.text('Tümünü Gör'));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-            .selected,
-        {false},
-      );
-      expect(find.text('Teslimat noktası: Güney Mahallesi'), findsWidgets);
+      expect(tester.widget<WorkListTab>(availableTaskTab).selected, isTrue);
+      expect(find.text('Güney Mahallesi'), findsWidgets);
     },
   );
 
@@ -1070,12 +1356,7 @@ void main() {
       expect(find.byType(VolunteerActiveTaskCard), findsNothing);
       await tester.tap(find.text('Görevleri Gör'));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-            .selected,
-        {false},
-      );
+      expect(tester.widget<WorkListTab>(availableTaskTab).selected, isTrue);
     },
   );
 
@@ -1179,12 +1460,7 @@ void main() {
         );
         await tester.tap(preview);
         await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-              .selected,
-          {false},
-        );
+        expect(tester.widget<WorkListTab>(availableTaskTab).selected, isTrue);
       },
       variant: TargetPlatformVariant({platform}),
     );
@@ -1259,7 +1535,7 @@ void main() {
             matching: find.byType(CircleAvatar),
           ),
           'Talepler' => openRequestsTab,
-          'Görevler' => find.byType(SegmentedButton<bool>),
+          'Görevler' => availableTaskTab,
           'Yeni Talep' => find.byWidgetPredicate(
             (widget) =>
                 widget is Semantics &&

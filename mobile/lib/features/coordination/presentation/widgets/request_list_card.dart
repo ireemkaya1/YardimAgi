@@ -6,6 +6,7 @@ import '../../data/request_creation.dart';
 import '../../data/request_detail.dart';
 import '../../data/work_item.dart';
 import '../request_list_filters.dart';
+import 'work_list_card_parts.dart';
 import 'work_status.dart';
 
 class RequestListCard extends StatelessWidget {
@@ -42,7 +43,7 @@ class RequestListCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               AppIconTile(
-                _categoryIcon(heroCode),
+                workCategoryIcon(heroCode),
                 background: tileTone.background,
                 foreground: tileTone.foreground,
                 size: 56,
@@ -68,9 +69,10 @@ class RequestListCard extends StatelessWidget {
                               ),
                             ),
                           if (urgency != null)
-                            _UrgencyPill(
+                            WorkListPill(
                               urgency.label,
                               urgencyTone(urgency.code),
+                              semanticLabel: 'Aciliyet: ${urgency.label}',
                             ),
                         ],
                       ),
@@ -91,20 +93,20 @@ class RequestListCard extends StatelessWidget {
                         runSpacing: AppSpace.xs,
                         children: [
                           if (status != null)
-                            _CardFact(
+                            WorkListFact(
                               icon: Icons.circle,
                               iconSize: 8,
                               label: status.label,
                               color: requestStatusTone(status).foreground,
                             ),
                           if (item.peopleNumber case final count?)
-                            _CardFact(
+                            WorkListFact(
                               icon: Icons.people_outline,
                               label: '$count kişi',
                             ),
                           for (final supply in item.supplies)
-                            _CardFact(
-                              icon: _categoryIcon(supply.code),
+                            WorkListFact(
+                              icon: workCategoryIcon(supply.code),
                               label:
                                   '${supply.name} · ${supply.quantity} ${supply.unit ?? ''}'
                                       .trimRight(),
@@ -114,7 +116,7 @@ class RequestListCard extends StatelessWidget {
                     ],
                     if (item.createdAt case final date?) ...[
                       const SizedBox(height: AppSpace.xs),
-                      _CardFact(
+                      WorkListFact(
                         icon: Icons.schedule_rounded,
                         label: 'Oluşturulma: ${workDateLabel(date)}',
                         color: AppPalette.muted,
@@ -141,75 +143,3 @@ class RequestListCard extends StatelessWidget {
     );
   }
 }
-
-class _UrgencyPill extends StatelessWidget {
-  const _UrgencyPill(this.label, this.tone);
-
-  final String label;
-  final AppStatusTone tone;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: ShapeDecoration(
-      color: tone.background,
-      shape: const StadiumBorder(),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpace.md,
-        vertical: AppSpace.xs,
-      ),
-      child: Semantics(
-        label: 'Aciliyet: $label',
-        excludeSemantics: true,
-        child: Text(
-          label,
-          style: Theme.of(
-            context,
-          ).textTheme.labelLarge?.copyWith(color: tone.foreground),
-        ),
-      ),
-    ),
-  );
-}
-
-class _CardFact extends StatelessWidget {
-  const _CardFact({
-    required this.icon,
-    required this.label,
-    this.color = AppPalette.ink,
-    this.iconSize = 16,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-  final double iconSize;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Icon(icon, size: iconSize, color: color),
-      const SizedBox(width: AppSpace.xs),
-      Flexible(
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: color),
-        ),
-      ),
-    ],
-  );
-}
-
-IconData _categoryIcon(String? code) => switch (code) {
-  'WATER' => Icons.water_drop_outlined,
-  'FOOD' => Icons.restaurant_outlined,
-  'BLANKET' => Icons.bed_outlined,
-  'HYGIENE' => Icons.soap_outlined,
-  'BABY_SUPPLY' => Icons.child_care_outlined,
-  'MEDICAL' => Icons.medical_services_outlined,
-  'CLOTHING' => Icons.checkroom_outlined,
-  'SHELTER' => Icons.cottage_outlined,
-  _ => Icons.inventory_2_outlined,
-};
