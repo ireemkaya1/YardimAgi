@@ -16,10 +16,12 @@ class VolunteerHomeScreen extends ConsumerWidget {
     super.key,
     required this.onViewAvailable,
     required this.onViewMine,
+    required this.onOpenTask,
   });
 
   final VoidCallback onViewAvailable;
   final VoidCallback onViewMine;
+  final ValueChanged<int> onOpenTask;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -220,7 +222,7 @@ class VolunteerHomeScreen extends ConsumerWidget {
                           padding: const EdgeInsets.only(bottom: AppSpace.sm),
                           child: VolunteerTaskPreview(
                             task: task,
-                            onTap: onViewAvailable,
+                            onTap: () => onOpenTask(task.requestId),
                           ),
                         ),
                     ],

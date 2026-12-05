@@ -71,14 +71,38 @@ class WorkRepository {
     final available = feed == VolunteerTaskFeed.available;
     final response = await _api.get<List<dynamic>>(
       available ? '/tasks/available' : '/tasks/mine',
-      queryParameters: feed == VolunteerTaskFeed.history
-          ? {'active_only': false}
-          : null,
+      queryParameters: available
+          ? null
+          : {'active_only': feed == VolunteerTaskFeed.active},
       cancelToken: cancellation,
     );
     final parse = available ? VolunteerTask.available : VolunteerTask.personal;
     return [
       for (final row in response.data!) parse(row as Map<String, dynamic>),
     ];
+  }
+
+  Future<Map<int, VolunteerPickupCenter>> volunteerCenters(
+    CancelToken cancellation,
+  ) async {
+    final response = await _api.get<List<dynamic>>(
+      '/centers',
+      cancelToken: cancellation,
+    );
+    return {
+      for (final row in response.data!.cast<Map<String, dynamic>>())
+        row['id'] as int: VolunteerPickupCenter.fromJson(row),
+    };
+  }
+
+  Future<int> claimVolunteerTask(int requestId) async {
+    final response = await _api.post<Map<String, dynamic>>(
+      '/tasks/$requestId/claim',
+    );
+    final id = response.data?['delivery_id'];
+    if (id is! int || id < 1) {
+      throw const FormatException('Invalid delivery ID');
+    }
+    return id;
   }
 }

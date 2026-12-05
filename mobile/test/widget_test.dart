@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -19,6 +20,8 @@ import 'package:yardim_agi/features/coordination/presentation/screens/delivery_m
 import 'package:yardim_agi/features/coordination/presentation/screens/request_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_list_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_home_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_task_detail_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/volunteer_claim_controller.dart';
 import 'package:yardim_agi/features/coordination/presentation/request_list_filters.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/request_filters_sheet.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/dashboard_request_group.dart';
@@ -130,6 +133,8 @@ class _Api implements HttpClientAdapter {
   final feeds = <String, Object>{};
   final feedCalls = <String>[];
   final taskCalls = <String>[];
+  final claimRequests = <int>[];
+  FutureOr<Object> Function(RequestOptions)? onClaim;
 
   @override
   Future<ResponseBody> fetch(
@@ -168,6 +173,18 @@ class _Api implements HttpClientAdapter {
       final fixture = creationResponse;
       final response = fixture is Future<Object> ? await fixture : fixture;
       return response is int ? json(response, {}) : json(200, response);
+    }
+    if (RegExp(r'^/tasks/\d+/claim$').hasMatch(options.path)) {
+      expectSync(options.method, 'POST');
+      expectSync(options.data, isNull);
+      claimRequests.add(int.parse(options.uri.pathSegments[1]));
+      final callback = onClaim;
+      if (callback == null) throw StateError('Unexpected claim');
+      return switch (await callback(options)) {
+        DioException error => throw error,
+        (int status, String detail) => json(status, {'detail': detail}),
+        final response => json(200, response),
+      };
     }
     expectSync(options.method, 'GET');
     if (options.path != '/auth/me') {
@@ -918,6 +935,392 @@ void main() {
     expect(api.taskCalls, isEmpty);
   });
 
+  final volunteerDetail = find.byType(VolunteerTaskDetailScreen);
+  final pageClaimButton = find.descendant(
+    of: volunteerDetail,
+    matching: find.byType(FilledButton),
+  );
+  final dialogClaim = find.descendant(
+    of: find.byType(AlertDialog),
+    matching: find.widgetWithText(FilledButton, 'Görevi Üstlen'),
+  );
+
+  void claimFixture({bool coordinates = false}) {
+    api.role = 'VOLUNTEER';
+    api.feeds['/tasks/available'] = [
+      {
+        ..._availableTask(14, 'HIGH'),
+        'distance_km': 1.365,
+        if (!coordinates) ...{'latitude': null, 'longitude': null},
+      },
+    ];
+  }
+
+  Future<void> openVolunteerDetail(WidgetTester tester) async {
+    await tapTab(tester, 'Görevler');
+    final card = find.byType(VolunteerTaskCard).first;
+    final id = tester.widget<VolunteerTaskCard>(card).task.requestId;
+    await tester.tap(find.descendant(of: card, matching: find.text('#TA-$id')));
+    await tester.pumpAndSettle();
+    expect(volunteerDetail, findsOneWidget);
+  }
+
+  Future<void> showClaimDialog(WidgetTester tester) async {
+    await tester.tap(pageClaimButton);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+  }
+
+  testWidgets(
+    'görev detayı merkez kimliğini, iki harita noktasını ve yardım kalemlerini kullanır',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(412, 1150);
+      addTearDown(tester.view.reset);
+      claimFixture(coordinates: true);
+      api.feeds['/centers'] = [
+        {
+          'id': 114,
+          'name': 'Farklı merkez',
+          'address': 'Yanlış merkez adresi',
+          'latitude': 39.0,
+          'longitude': 27.0,
+        },
+        {
+          'id': 9,
+          'name': 'Kuzey Dayanışma Merkezi',
+          'address': 'Atatürk Caddesi No: 8',
+          'latitude': 36.21,
+          'longitude': 36.17,
+        },
+      ];
+      await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      for (final label in [
+        'Görev Detayı',
+        '#TA-14',
+        '8 kişi',
+        'Yüksek',
+        'Atatürk Caddesi No: 8',
+        '1,365\u00a0km · Kuş uçuşu',
+        'Yardım İhtiyaçları',
+        'Su',
+        '5 litre',
+        'Battaniye',
+        '2 adet',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+      final map = tester.widget<FlutterMap>(find.byType(FlutterMap));
+      expect(map.options.initialCameraFit, isNotNull);
+      expect(map.options.onTap, isNull);
+      expect(
+        tester
+            .widget<MarkerLayer>(find.byType(MarkerLayer))
+            .markers
+            .map((marker) => marker.point),
+        [const LatLng(36.21, 36.17), const LatLng(36.2, 36.16)],
+      );
+      expect(find.text('Yanlış merkez adresi'), findsNothing);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(api.feedCalls.where((path) => path == '/centers'), hasLength(1));
+      expect(
+        api.feedCalls.where((path) => path.startsWith('/requests/')),
+        isEmpty,
+      );
+      await tester.tap(find.byTooltip('Geri'));
+      await tester.pumpAndSettle();
+      expect(find.byType(VolunteerTaskCard), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'merkez ve koordinat yüklenemese de görev ve üstlenme erişilebilir',
+    (tester) async {
+      claimFixture();
+      api.feeds['/centers'] = 500;
+      await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      expect(find.text('Merkez adresi bulunamadı.'), findsOneWidget);
+      expect(
+        find.text('Haritada gösterilebilecek konum bulunamadı.'),
+        findsOneWidget,
+      );
+      expect(find.byType(FlutterMap), findsNothing);
+      expect(tester.widget<FilledButton>(pageClaimButton).onPressed, isNotNull);
+      final retry = find.text('Merkez bilgilerini tekrar yükle');
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(api.feedCalls.where((path) => path == '/centers'), hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'onaydan sonra tek POST gerçek talep kimliğini kullanır ve güncel teslimatı açar',
+    (tester) async {
+      claimFixture();
+      final response = Completer<Object>();
+      api.onClaim = (_) => response.future;
+      final container = await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      await showClaimDialog(tester);
+      expect(
+        find.textContaining('Yardım paketini belirtilen merkezden'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      expect(api.claimRequests, isEmpty);
+      await showClaimDialog(tester);
+      await tester.tap(dialogClaim);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Görev üstleniliyor…'), findsOneWidget);
+      expect(tester.widget<FilledButton>(pageClaimButton).onPressed, isNull);
+      expect(
+        await container.read(volunteerClaimProvider.notifier).claim(14),
+        isNull,
+      );
+      expect(api.claimRequests, [14]);
+      final beforeRefresh = api.taskCalls.length;
+      api.feeds['/tasks/available'] = [];
+      api.feeds['/tasks/mine'] = [
+        {..._personalTask(14, 'ASSIGNED'), 'id': 123},
+      ];
+      response.complete({'delivery_id': 123});
+      await tester.pumpAndSettle();
+      expect(find.text('Görev başarıyla üstlenildi.'), findsOneWidget);
+      expect(tester.widget<WorkListTab>(personalTaskTab).selected, isTrue);
+      expect(find.text('Uygun Görevler (0)'), findsOneWidget);
+      expect(find.text('Görev üstlenildi'), findsOneWidget);
+      final card = tester.widget<VolunteerTaskCard>(
+        find.byType(VolunteerTaskCard),
+      );
+      expect(card.task.requestId, 14);
+      expect(card.task.deliveryId, 123);
+      expect(card.onTap, isNull);
+      expect(container.read(volunteerClaimProvider).deliveryId, 123);
+      expect(
+        api.taskCalls.skip(beforeRefresh),
+        containsAll(['/tasks/available', '/tasks/mine']),
+      );
+      await tapTab(tester, 'Ana Sayfa');
+      expect(find.text('Aktif Görevim'), findsOneWidget);
+      expect(find.byType(VolunteerTaskPreview), findsNothing);
+    },
+  );
+
+  testWidgets('aktif görev bilgisi doğrulanmadan yeni görev üstlenilemez', (
+    tester,
+  ) async {
+    claimFixture();
+    api.feeds['/tasks/mine'] = 500;
+    await start(tester, stored: true);
+    await openVolunteerDetail(tester);
+    expect(find.text('Aktif görev bilgisi yüklenemedi.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(pageClaimButton).onPressed, isNull);
+    api.feeds['/tasks/mine'] = [_personalTask(18, 'PREPARING')];
+    await tester.tap(find.text('Aktif görevleri tekrar yükle'));
+    await tester.pumpAndSettle();
+    expect(find.text(activeVolunteerTaskMessage), findsOneWidget);
+    expect(tester.widget<FilledButton>(pageClaimButton).onPressed, isNull);
+    expect(api.claimRequests, isEmpty);
+  });
+
+  testWidgets(
+    'çakışma iki görev akışını yeniler ve artık uygun olmayan görevi kilitler',
+    (tester) async {
+      claimFixture();
+      api.onClaim = (_) {
+        api.feeds['/tasks/available'] = [];
+        return (
+          409,
+          'Görev üstlenilemez: talep ASSIGNED durumunda (başka gönüllü almış olabilir)',
+        );
+      };
+      await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      final before = api.taskCalls.length;
+      await showClaimDialog(tester);
+      await tester.tap(dialogClaim);
+      await tester.pumpAndSettle();
+      expect(find.text(VolunteerClaimIssue.conflict.message), findsOneWidget);
+      expect(
+        find.text('Bu görev artık uygun görevler arasında değil.'),
+        findsOneWidget,
+      );
+      expect(tester.widget<FilledButton>(pageClaimButton).onPressed, isNull);
+      expect(
+        api.taskCalls.skip(before),
+        unorderedEquals(['/tasks/available', '/tasks/mine']),
+      );
+    },
+  );
+
+  testWidgets(
+    'zaman aşımında POST tekrarı engellenir ve doğrulama mevcut teslimatı bulur',
+    (tester) async {
+      claimFixture();
+      api.onClaim = (options) {
+        api.feeds['/tasks/mine'] = 500;
+        return DioException(
+          requestOptions: options,
+          type: DioExceptionType.receiveTimeout,
+        );
+      };
+      await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      await showClaimDialog(tester);
+      await tester.tap(dialogClaim);
+      await tester.pumpAndSettle();
+      expect(find.text(VolunteerClaimIssue.timeout.message), findsOneWidget);
+      expect(find.text('Güncel görev durumu doğrulanamadı.'), findsOneWidget);
+      expect(tester.widget<FilledButton>(pageClaimButton).onPressed, isNull);
+      api.feeds['/tasks/available'] = [];
+      api.feeds['/tasks/mine'] = [
+        {..._personalTask(14, 'ASSIGNED'), 'id': 98},
+      ];
+      await tester.tap(find.text('Görev durumunu yeniden kontrol et'));
+      await tester.pumpAndSettle();
+      expect(api.claimRequests, [14]);
+      expect(tester.widget<WorkListTab>(personalTaskTab).selected, isTrue);
+      expect(
+        tester
+            .widget<VolunteerTaskCard>(find.byType(VolunteerTaskCard))
+            .task
+            .deliveryId,
+        98,
+      );
+    },
+  );
+
+  for (final (status, detail, issue) in [
+    (403, 'private server data', VolunteerClaimIssue.forbidden),
+    (409, 'Stok yetersiz: private server data', VolunteerClaimIssue.stock),
+    (500, 'private server data', VolunteerClaimIssue.server),
+    (0, 'private server data', VolunteerClaimIssue.connection),
+  ]) {
+    testWidgets('üstlenme hatası Türkçe ve güvenli gösterilir ($issue)', (
+      tester,
+    ) async {
+      claimFixture();
+      api.onClaim = (options) => status == 0
+          ? DioException(
+              requestOptions: options,
+              type: DioExceptionType.connectionError,
+              message: detail,
+            )
+          : (status, detail);
+      await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      await showClaimDialog(tester);
+      await tester.tap(dialogClaim);
+      await tester.pumpAndSettle();
+      expect(find.text(issue.message), findsOneWidget);
+      expect(find.textContaining('private server data'), findsNothing);
+      expect(api.claimRequests, [14]);
+    });
+  }
+
+  testWidgets('üstlenme sırasında 401 mevcut oturumu kapatır', (tester) async {
+    claimFixture();
+    api.onClaim = (_) => (401, 'Geçersiz oturum');
+    await start(tester, stored: true);
+    await openVolunteerDetail(tester);
+    await showClaimDialog(tester);
+    await tester.tap(dialogClaim);
+    await tester.pumpAndSettle();
+    expect(volunteerDetail, findsNothing);
+    expect(loginButton, findsOneWidget);
+    expect(find.text(VolunteerClaimIssue.session.message), findsOneWidget);
+    expect(await storage.read(key: _key), isNull);
+  });
+
+  for (final role in ['ATTENDANT', 'ADMIN', 'SIGNED_OUT']) {
+    testWidgets('$role gönüllü görev detayına erişemez', (tester) async {
+      api.role = role;
+      final container = await start(tester, stored: role != 'SIGNED_OUT');
+      container.read(appRouterProvider).go('/tasks/14');
+      await tester.pumpAndSettle();
+      expect(volunteerDetail, findsNothing);
+      expect(api.taskCalls, isEmpty);
+      expect(api.feedCalls, isNot(contains('/centers')));
+    });
+  }
+
+  testWidgets(
+    'detay açılışta listede görünen eski görev ve aktif görev verisini tazeler',
+    (tester) async {
+      claimFixture();
+      await start(tester, stored: true);
+      await tapTab(tester, 'Görevler');
+      expect(find.text('Güney Mahallesi'), findsOneWidget);
+      api.feeds['/tasks/available'] = [
+        {
+          ..._availableTask(14, 'HIGH'),
+          'address': 'Güncellenen teslimat adresi',
+          'latitude': null,
+        },
+      ];
+      api.feeds['/tasks/mine'] = [_personalTask(18, 'IN_TRANSIT')];
+      await tester.tap(find.byType(VolunteerTaskCard));
+      await tester.pumpAndSettle();
+      expect(find.text('Güncellenen teslimat adresi'), findsNWidgets(2));
+      expect(find.text('Güney Mahallesi'), findsNothing);
+      expect(find.text(activeVolunteerTaskMessage), findsOneWidget);
+      expect(tester.widget<FilledButton>(pageClaimButton).onPressed, isNull);
+    },
+  );
+
+  testWidgets(
+    'dar görev detayında uzun kalemler kaydırılır ve işlem düğmesi güvenli alanda sabit kalır',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 700);
+      final inset = defaultTargetPlatform == TargetPlatform.iOS ? 34.0 : 24.0;
+      tester.view.padding = FakeViewPadding(top: 44, bottom: inset);
+      tester.view.viewPadding = tester.view.padding;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      claimFixture();
+      api.feeds['/tasks/available'] = [
+        {
+          ..._availableTask(14, 'HIGH'),
+          'latitude': null,
+          'longitude': null,
+          'items': [
+            for (var index = 1; index <= 12; index++)
+              {
+                'code': 'HYGIENE',
+                'name':
+                    'Uzun isimli hijyen ve kişisel bakım malzemeleri $index',
+                'quantity': index,
+                'unit': 'paket',
+              },
+          ],
+        },
+      ];
+      await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      final initialButton = tester.getRect(pageClaimButton);
+      expect(initialButton.bottom, lessThanOrEqualTo(700 - inset));
+      final lastItem = find.text(
+        'Uzun isimli hijyen ve kişisel bakım malzemeleri 12',
+      );
+      await tester.ensureVisible(lastItem);
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(lastItem).dy, lessThan(initialButton.top));
+      expect(tester.getRect(pageClaimButton), initialButton);
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
   Future<void> pickTaskFilters(
     WidgetTester tester,
     List<String> options, {
@@ -968,7 +1371,7 @@ void main() {
       );
       expect(find.text('Su · 5 litre'), findsOneWidget);
       expect(find.text('8 kişi'), findsNWidgets(2));
-      expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
+      expect(find.byIcon(Icons.chevron_right_rounded), findsNWidgets(2));
       for (final query in ['#TA-8', 'ta-8', 'ışıklı', 'izmir', 'BATTANİYE']) {
         await tester.enterText(taskSearch, query);
         await tester.pump();
@@ -1460,7 +1863,8 @@ void main() {
         );
         await tester.tap(preview);
         await tester.pumpAndSettle();
-        expect(tester.widget<WorkListTab>(availableTaskTab).selected, isTrue);
+        expect(find.byType(VolunteerTaskDetailScreen), findsOneWidget);
+        expect(find.text('#TA-33'), findsOneWidget);
       },
       variant: TargetPlatformVariant({platform}),
     );
