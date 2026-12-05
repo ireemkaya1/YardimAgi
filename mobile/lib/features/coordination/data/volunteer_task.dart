@@ -38,6 +38,7 @@ class VolunteerTask {
           .where((urgency) => urgency.code == json['urgency'])
           .firstOrNull,
       address = json['address'] as String?,
+      centerId = json['center_id'] as int?,
       centerName = json['center_name'] as String?,
       peopleNumber = json['people_number'] as int?,
       latitude = json['latitude'] as num?,
@@ -59,6 +60,7 @@ class VolunteerTask {
   final VolunteerDeliveryStatus? status;
   final RequestUrgency? urgency;
   final String? address;
+  final int? centerId;
   final String? centerName;
   final int? peopleNumber;
   final num? latitude;
@@ -74,6 +76,21 @@ class VolunteerTask {
 
   static DateTime? _date(Object? value) =>
       value is String ? DateTime.tryParse(value) : null;
+}
+
+class VolunteerPickupCenter {
+  VolunteerPickupCenter.fromJson(Map<String, dynamic> json)
+    : id = json['id'] as int,
+      name = json['name'] as String,
+      address = json['address'] as String?,
+      latitude = json['latitude'] as num?,
+      longitude = json['longitude'] as num?;
+
+  final int id;
+  final String name;
+  final String? address;
+  final num? latitude;
+  final num? longitude;
 }
 
 ({int total, int thisMonth}) volunteerCompletionCounts(

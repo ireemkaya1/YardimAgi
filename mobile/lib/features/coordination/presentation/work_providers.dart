@@ -36,6 +36,17 @@ final volunteerTasksProvider = FutureProvider.autoDispose
           .volunteerTasks(feed, cancellation);
     }, retry: (_, _) => null);
 
+final volunteerCentersProvider =
+    FutureProvider.autoDispose<Map<int, VolunteerPickupCenter>>((ref) {
+      final user = ref.watch(
+        authControllerProvider.select((state) => state.user),
+      );
+      if (user?.role != UserRole.volunteer) return const {};
+      final cancellation = CancelToken();
+      ref.onDispose(cancellation.cancel);
+      return ref.watch(workRepositoryProvider).volunteerCenters(cancellation);
+    }, retry: (_, _) => null);
+
 final requestDetailProvider = FutureProvider.autoDispose
     .family<RequestDetail?, int>((ref, id) {
       final user = ref.watch(

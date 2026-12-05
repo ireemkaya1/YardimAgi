@@ -12,9 +12,14 @@ import '../widgets/work_list_controls.dart';
 import '../work_providers.dart';
 
 class VolunteerTaskListScreen extends ConsumerStatefulWidget {
-  const VolunteerTaskListScreen({super.key, this.initialMine = false});
+  const VolunteerTaskListScreen({
+    super.key,
+    this.initialMine = false,
+    required this.onOpenTask,
+  });
 
   final bool initialMine;
+  final ValueChanged<int> onOpenTask;
 
   @override
   ConsumerState<VolunteerTaskListScreen> createState() =>
@@ -209,6 +214,12 @@ class _VolunteerTaskListScreenState
                           child: VolunteerTaskCard(
                             key: ValueKey(task.deliveryId ?? task.requestId),
                             task: task,
+                            onTap: _mine
+                                ? null
+                                : () {
+                                    FocusScope.of(context).unfocus();
+                                    widget.onOpenTask(task.requestId);
+                                  },
                           ),
                         );
                       },
