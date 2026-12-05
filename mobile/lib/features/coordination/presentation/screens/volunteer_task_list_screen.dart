@@ -1,0 +1,231 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/app_surfaces.dart';
+import '../../data/volunteer_task.dart';
+import '../../data/work_repository.dart';
+import '../volunteer_task_filters.dart';
+import '../widgets/volunteer_task_card.dart';
+import '../widgets/work_filters_sheet.dart';
+import '../widgets/work_list_controls.dart';
+import '../work_providers.dart';
+
+class VolunteerTaskListScreen extends ConsumerStatefulWidget {
+  const VolunteerTaskListScreen({super.key, this.initialMine = false});
+
+  final bool initialMine;
+
+  @override
+  ConsumerState<VolunteerTaskListScreen> createState() =>
+      _VolunteerTaskListScreenState();
+}
+
+class _VolunteerTaskListScreenState
+    extends ConsumerState<VolunteerTaskListScreen> {
+  final _search = TextEditingController();
+  late bool _mine = widget.initialMine;
+  VolunteerTaskFilters _availableFilters = const VolunteerTaskFilters();
+  VolunteerTaskFilters _personalFilters = const VolunteerTaskFilters();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(bool mine) {
+    if (_mine == mine) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _mine = mine);
+  }
+
+  Future<void> _pickFilters() async {
+    FocusScope.of(context).unfocus();
+    final mine = _mine;
+    final filters = mine ? _personalFilters : _availableFilters;
+    final selected = await showWorkFilters<VolunteerTaskFilters>(
+      context,
+      (context) =>
+          WorkFiltersSheet<VolunteerDeliveryStatus, VolunteerTaskOrder>(
+            initial: (
+              urgency: filters.urgency,
+              status: filters.status,
+              order: filters.order,
+              cleared: false,
+            ),
+            defaultOrder: VolunteerTaskOrder.urgency,
+            statuses: mine ? VolunteerDeliveryStatus.values : const [],
+            statusTitle: 'Teslimat durumu',
+            statusLabel: (status) => status.label,
+            orders: mine
+                ? const [
+                    VolunteerTaskOrder.urgency,
+                    VolunteerTaskOrder.newest,
+                    VolunteerTaskOrder.oldest,
+                  ]
+                : VolunteerTaskOrder.values,
+            orderLabel: (order) => order.label,
+            orderIcon: (order) => switch (order) {
+              VolunteerTaskOrder.urgency => Icons.flag_outlined,
+              VolunteerTaskOrder.newest => Icons.south_rounded,
+              VolunteerTaskOrder.oldest => Icons.north_rounded,
+              VolunteerTaskOrder.distance => Icons.straighten_rounded,
+            },
+            onApply: (result) => Navigator.pop(
+              context,
+              VolunteerTaskFilters(
+                urgency: result.urgency,
+                status: result.status,
+                order: result.order,
+              ),
+            ),
+          ),
+    );
+    if (!mounted || selected == null) return;
+    setState(() {
+      if (mine) {
+        _personalFilters = selected;
+      } else {
+        _availableFilters = selected;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final availableProvider = volunteerTasksProvider(
+      VolunteerTaskFeed.available,
+    );
+    final personalProvider = volunteerTasksProvider(
+      _personalFilters.personalFeed,
+    );
+    final query = _search.text;
+    final available = ref
+        .watch(availableProvider)
+        .whenData(
+          (tasks) =>
+              _availableFilters.apply(tasks, personal: false, query: query),
+        );
+    final personal = ref
+        .watch(personalProvider)
+        .whenData(
+          (tasks) =>
+              _personalFilters.apply(tasks, personal: true, query: query),
+        );
+    final provider = _mine ? personalProvider : availableProvider;
+    final visible = _mine ? personal : available;
+    final filters = _mine ? _personalFilters : _availableFilters;
+    final searching = query.trim().isNotEmpty || !filters.isDefault;
+
+    return RefreshIndicator(
+      semanticsLabel: 'Listeyi yenile',
+      onRefresh: () => ref
+          .refresh(provider.future)
+          .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+      child: CustomScrollView(
+        key: PageStorageKey(_mine),
+        physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          SliverToBoxAdapter(
+            child: AppContent(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpace.lg),
+                child: Column(
+                  children: [
+                    WorkListTabs(
+                      tabs: [
+                        WorkListTab(
+                          key: const ValueKey('task-tab-available'),
+                          label: 'Uygun Görevler',
+                          count: _resolvedCount(available),
+                          selected: !_mine,
+                          onTap: () => _selectTab(false),
+                        ),
+                        WorkListTab(
+                          key: const ValueKey('task-tab-personal'),
+                          label: 'Görevlerim',
+                          count: _resolvedCount(personal),
+                          selected: _mine,
+                          onTap: () => _selectTab(true),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpace.md),
+                    WorkListSearchBar(
+                      searchKey: const ValueKey('task-search'),
+                      controller: _search,
+                      hint: 'Görev ara (adres, numara…)',
+                      filterLabel: 'Görev filtreleri',
+                      hasFilters: !filters.isDefault,
+                      onSearchChanged: () => setState(() {}),
+                      onFilterPressed: _pickFilters,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          visible.when(
+            skipLoadingOnRefresh: false,
+            loading: () =>
+                _state(const AppStatePanel(title: 'Yükleniyor', loading: true)),
+            error: (_, _) => _state(
+              AppStatePanel(
+                title: 'Liste yüklenemedi.',
+                icon: Icons.cloud_off_outlined,
+                tone: AppStatusTone.critical,
+                action: OutlinedButton.icon(
+                  onPressed: () => ref.invalidate(provider),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Tekrar Dene'),
+                ),
+              ),
+            ),
+            data: (tasks) => tasks.isEmpty
+                ? _state(
+                    AppStatePanel(
+                      title: searching
+                          ? 'Eşleşen görev bulunamadı.'
+                          : 'Gösterilecek görev yok.',
+                      icon: Icons.inbox_outlined,
+                    ),
+                  )
+                : SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.lg,
+                      0,
+                      AppSpace.lg,
+                      AppSpace.xl,
+                    ),
+                    sliver: SliverList.separated(
+                      itemCount: tasks.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: AppSpace.sm),
+                      itemBuilder: (_, index) {
+                        final task = tasks[index];
+                        return AppContent(
+                          child: VolunteerTaskCard(
+                            key: ValueKey(task.deliveryId ?? task.requestId),
+                            task: task,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  int? _resolvedCount(AsyncValue<List<VolunteerTask>> tasks) =>
+      tasks.isLoading || tasks.hasError ? null : tasks.value?.length;
+
+  Widget _state(Widget panel) => SliverToBoxAdapter(
+    child: AppContent(
+      child: Padding(padding: const EdgeInsets.all(AppSpace.xl), child: panel),
+    ),
+  );
+}

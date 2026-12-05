@@ -12,7 +12,7 @@ import '../features/coordination/presentation/screens/new_request_screen.dart';
 import '../features/coordination/presentation/screens/request_detail_screen.dart';
 import '../features/coordination/presentation/screens/request_list_screen.dart';
 import '../features/coordination/presentation/screens/volunteer_home_screen.dart';
-import '../features/coordination/presentation/screens/work_list_screen.dart';
+import '../features/coordination/presentation/screens/volunteer_task_list_screen.dart';
 import 'role_shell.dart';
 
 abstract final class AppRouteNames {
@@ -149,7 +149,7 @@ Widget _requestList(BuildContext context, GoRouterState state) {
 
 Widget _taskList(GoRouterState state) {
   final mine = state.uri.queryParameters['view'] == 'mine';
-  return WorkListScreen(key: ValueKey(mine), initialMine: mine);
+  return VolunteerTaskListScreen(key: ValueKey(mine), initialMine: mine);
 }
 
 void _openRequest(BuildContext context, int id) {

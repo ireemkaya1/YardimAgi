@@ -42,10 +42,13 @@ class VolunteerTask {
       peopleNumber = json['people_number'] as int?,
       latitude = json['latitude'] as num?,
       longitude = json['longitude'] as num?,
+      distanceKm = personal ? null : json['distance_km'] as num?,
+      createdAt = personal ? null : _date(json['created_at']),
       assignedAt = _date(json['assigned_at']),
       preparedAt = _date(json['prepared_at']),
       pickedUpAt = _date(json['picked_up_at']),
       deliveredAt = _date(json['delivered_at']),
+      cancelledAt = _date(json['cancelled_at']),
       supplies = List.unmodifiable([
         for (final item in json['items'] as List<dynamic>? ?? [])
           RequestedSupply.fromJson(item as Map<String, dynamic>),
@@ -60,10 +63,13 @@ class VolunteerTask {
   final int? peopleNumber;
   final num? latitude;
   final num? longitude;
+  final num? distanceKm;
+  final DateTime? createdAt;
   final DateTime? assignedAt;
   final DateTime? preparedAt;
   final DateTime? pickedUpAt;
   final DateTime? deliveredAt;
+  final DateTime? cancelledAt;
   final List<RequestedSupply> supplies;
 
   static DateTime? _date(Object? value) =>

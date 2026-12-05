@@ -34,6 +34,8 @@ void main() {
     expect(available.urgency, RequestUrgency.critical);
     expect(available.peopleNumber, 3);
     expect(available.centerName, 'Toplanma Merkezi');
+    expect(available.distanceKm, 2.6);
+    expect(available.createdAt, DateTime.utc(2026, 3, 24, 9, 10));
     expect(available.supplies.single.name, 'Su');
     expect(available.supplies.single.unit, 'litre');
     expect(available.supplies.single.quantity, 6);
@@ -48,6 +50,7 @@ void main() {
       'prepared_at': '2026-03-24T10:20:00+03:00',
       'picked_up_at': '2026-03-24T10:30:00+03:00',
       'delivered_at': '2026-03-24T11:00:00+03:00',
+      'distance_km': 2.6,
       'items': items,
     });
     expect(personal.requestId, 37);
@@ -57,6 +60,17 @@ void main() {
     expect(personal.preparedAt, DateTime.utc(2026, 3, 24, 7, 20));
     expect(personal.pickedUpAt, DateTime.utc(2026, 3, 24, 7, 30));
     expect(personal.deliveredAt, DateTime.utc(2026, 3, 24, 8));
+    expect(personal.distanceKm, isNull);
+    expect(personal.createdAt, isNull);
+    expect(
+      VolunteerTask.personal({
+        'id': 91,
+        'request_id': 67,
+        'status': 'CANCELLED',
+        'cancelled_at': '2026-03-24T11:00:00+03:00',
+      }).cancelledAt,
+      DateTime.utc(2026, 3, 24, 8),
+    );
   });
 
   test('tamamlanma sayısı yerel ay ve yıl sınırlarını kullanır', () {

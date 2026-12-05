@@ -53,7 +53,7 @@ class RequestListFilters {
       !activeOnly;
 
   List<WorkItem> apply(List<WorkItem> items, {required String query}) {
-    final search = _foldTurkish(query);
+    final search = foldWorkSearch(query);
     final statusCode = status?.code;
     final urgencyCode = urgency?.code;
     final matches = items.indexed.where((entry) {
@@ -68,7 +68,7 @@ class RequestListFilters {
           (search.isEmpty ||
               _searchFields(
                 item,
-              ).any((field) => _foldTurkish(field).contains(search)));
+              ).any((field) => foldWorkSearch(field).contains(search)));
     }).toList();
 
     matches.sort((left, right) {
@@ -118,7 +118,7 @@ Iterable<String> _searchFields(WorkItem item) => [
   for (final supply in item.supplies) supply.name,
 ];
 
-String _foldTurkish(String text) => text
+String foldWorkSearch(String text) => text
     .trim()
     .replaceAll('I\u0307', 'i')
     .replaceAll('İ', 'i')
