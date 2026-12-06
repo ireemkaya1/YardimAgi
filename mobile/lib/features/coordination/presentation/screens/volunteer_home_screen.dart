@@ -15,12 +15,12 @@ class VolunteerHomeScreen extends ConsumerWidget {
   const VolunteerHomeScreen({
     super.key,
     required this.onViewAvailable,
-    required this.onViewMine,
+    required this.onOpenDelivery,
     required this.onOpenTask,
   });
 
   final VoidCallback onViewAvailable;
-  final VoidCallback onViewMine;
+  final ValueChanged<int> onOpenDelivery;
   final ValueChanged<int> onOpenTask;
 
   @override
@@ -118,9 +118,13 @@ class VolunteerHomeScreen extends ConsumerWidget {
                 final task = tasks
                     .where((task) => task.status?.isActive == true)
                     .firstOrNull;
-                return task == null
+                final deliveryId = task?.deliveryId;
+                return task == null || deliveryId == null
                     ? _NoActiveTaskCard(onViewAvailable: onViewAvailable)
-                    : VolunteerActiveTaskCard(task: task, onTap: onViewMine);
+                    : VolunteerActiveTaskCard(
+                        task: task,
+                        onTap: () => onOpenDelivery(deliveryId),
+                      );
               },
               loading: () => const _DashboardMessage(
                 title: 'Aktif görev yükleniyor…',

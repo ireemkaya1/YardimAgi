@@ -105,4 +105,14 @@ class WorkRepository {
     }
     return id;
   }
+
+  Future<void> leaveVolunteerDelivery(int deliveryId, String reason) async {
+    final response = await _api.post<Map<String, dynamic>>(
+      '/deliveries/$deliveryId/cancel',
+      data: {'reason': reason},
+    );
+    if (response.data?['ok'] != true) {
+      throw const FormatException('Cancellation not confirmed');
+    }
+  }
 }

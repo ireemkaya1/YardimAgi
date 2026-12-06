@@ -19,10 +19,12 @@ class VolunteerTaskListScreen extends ConsumerStatefulWidget {
     super.key,
     this.initialMine = false,
     required this.onOpenTask,
+    required this.onOpenDelivery,
   });
 
   final bool initialMine;
   final ValueChanged<int> onOpenTask;
+  final ValueChanged<int> onOpenDelivery;
 
   @override
   ConsumerState<VolunteerTaskListScreen> createState() =>
@@ -268,6 +270,7 @@ class _VolunteerTaskListScreenState
                           const SizedBox(height: AppSpace.sm),
                       itemBuilder: (_, index) {
                         final task = tasks[index];
+                        final deliveryId = task.deliveryId;
                         return AppContent(
                           child: VolunteerTaskCard(
                             key: ValueKey(task.deliveryId ?? task.requestId),
@@ -275,11 +278,15 @@ class _VolunteerTaskListScreenState
                             volunteerDistanceKm: _mine
                                 ? null
                                 : centerDistances?[task.centerId],
-                            onTap: _mine
+                            onTap: _mine && deliveryId == null
                                 ? null
                                 : () {
                                     FocusScope.of(context).unfocus();
-                                    widget.onOpenTask(task.requestId);
+                                    if (_mine && deliveryId != null) {
+                                      widget.onOpenDelivery(deliveryId);
+                                    } else {
+                                      widget.onOpenTask(task.requestId);
+                                    }
                                   },
                           ),
                         );

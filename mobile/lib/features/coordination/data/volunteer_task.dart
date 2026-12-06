@@ -17,6 +17,8 @@ enum VolunteerDeliveryStatus {
     assigned || preparing || inTransit => true,
     delivered || cancelled => false,
   };
+
+  bool get canVolunteerLeave => this == assigned || this == preparing;
 }
 
 class VolunteerTask {
@@ -50,6 +52,7 @@ class VolunteerTask {
       pickedUpAt = _date(json['picked_up_at']),
       deliveredAt = _date(json['delivered_at']),
       cancelledAt = _date(json['cancelled_at']),
+      cancelReason = personal ? json['cancel_reason'] as String? : null,
       supplies = List.unmodifiable([
         for (final item in json['items'] as List<dynamic>? ?? [])
           RequestedSupply.fromJson(item as Map<String, dynamic>),
@@ -72,6 +75,7 @@ class VolunteerTask {
   final DateTime? pickedUpAt;
   final DateTime? deliveredAt;
   final DateTime? cancelledAt;
+  final String? cancelReason;
   final List<RequestedSupply> supplies;
 
   static DateTime? _date(Object? value) =>

@@ -20,8 +20,10 @@ import 'package:yardim_agi/features/coordination/presentation/screens/delivery_m
 import 'package:yardim_agi/features/coordination/presentation/screens/request_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_list_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_home_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_personal_task_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_task_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/volunteer_claim_controller.dart';
+import 'package:yardim_agi/features/coordination/presentation/volunteer_leave_controller.dart';
 import 'package:yardim_agi/features/coordination/presentation/nearby_tasks_controller.dart';
 import 'package:yardim_agi/features/coordination/presentation/request_list_filters.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/request_filters_sheet.dart';
@@ -156,6 +158,8 @@ class _Api implements HttpClientAdapter {
   final taskCalls = <String>[];
   final claimRequests = <int>[];
   FutureOr<Object> Function(RequestOptions)? onClaim;
+  final leaveRequests = <(int, Object?)>[];
+  FutureOr<Object> Function(RequestOptions)? onLeave;
 
   @override
   Future<ResponseBody> fetch(
@@ -201,6 +205,17 @@ class _Api implements HttpClientAdapter {
       claimRequests.add(int.parse(options.uri.pathSegments[1]));
       final callback = onClaim;
       if (callback == null) throw StateError('Unexpected claim');
+      return switch (await callback(options)) {
+        DioException error => throw error,
+        (int status, String detail) => json(status, {'detail': detail}),
+        final response => json(200, response),
+      };
+    }
+    if (RegExp(r'^/deliveries/\d+/cancel$').hasMatch(options.path)) {
+      expectSync(options.method, 'POST');
+      leaveRequests.add((int.parse(options.uri.pathSegments[1]), options.data));
+      final callback = onLeave;
+      if (callback == null) throw StateError('Unexpected leave');
       return switch (await callback(options)) {
         DioException error => throw error,
         (int status, String detail) => json(status, {'detail': detail}),
@@ -1120,7 +1135,7 @@ void main() {
       );
       expect(card.task.requestId, 14);
       expect(card.task.deliveryId, 123);
-      expect(card.onTap, isNull);
+      expect(card.onTap, isNotNull);
       expect(container.read(volunteerClaimProvider).deliveryId, 123);
       expect(
         api.taskCalls.skip(beforeRefresh),
@@ -1366,6 +1381,418 @@ void main() {
       await tester.pumpAndSettle();
     }
   }
+
+  final personalDetail = find.byType(VolunteerPersonalTaskDetailScreen);
+  final leaveAction = find.descendant(
+    of: personalDetail,
+    matching: find.widgetWithText(OutlinedButton, 'Görevi Bırak'),
+  );
+  final leaveDialog = find.byType(AlertDialog);
+  final leaveConfirm = find.descendant(
+    of: leaveDialog,
+    matching: find.widgetWithText(OutlinedButton, 'Görevi Bırak'),
+  );
+  final leaveReason = find.descendant(
+    of: leaveDialog,
+    matching: find.byType(TextFormField),
+  );
+
+  Map<String, dynamic> personalDelivery(String status) => {
+    ..._personalTask(
+      24,
+      status,
+      deliveredAt: status == 'DELIVERED' ? DateTime.utc(2026, 3, 8, 12) : null,
+    ),
+    'id': 724,
+    if (status != 'ASSIGNED') 'prepared_at': '2026-03-08T10:00:00Z',
+    if (status == 'DELIVERED' || status == 'IN_TRANSIT')
+      'picked_up_at': '2026-03-08T11:00:00Z',
+    if (status == 'CANCELLED') ...{
+      'cancelled_at': '2026-03-08T10:30:00Z',
+      'cancel_reason': 'Araç arızalandı',
+    },
+  };
+
+  void personalFixture(String status) {
+    api.role = 'VOLUNTEER';
+    api.feeds['/tasks/mine'] = status == 'DELIVERED' || status == 'CANCELLED'
+        ? []
+        : [personalDelivery(status)];
+    api.feeds['/tasks/mine?active_only=false'] = [personalDelivery(status)];
+  }
+
+  Future<void> openMyDelivery(
+    WidgetTester tester, {
+    String? historyFilter,
+  }) async {
+    await tapTab(tester, 'Görevler');
+    await tester.tap(personalTaskTab);
+    await tester.pumpAndSettle();
+    if (historyFilter != null) await pickTaskFilters(tester, [historyFilter]);
+    await tester.tap(find.text('#TA-24'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<VolunteerPersonalTaskDetailScreen>(personalDetail)
+          .deliveryId,
+      724,
+    );
+  }
+
+  Future<void> confirmLeave(WidgetTester tester, String reason) async {
+    await tester.tap(leaveAction);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Bu görevi bırakmak istediğinize emin misiniz?'),
+      findsOneWidget,
+    );
+    await tester.enterText(leaveReason, reason);
+    await tester.tap(leaveConfirm);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'kişisel görev detayı gerçek merkez, yardım listesi ve ayrı teslimat kimliği gösterir',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(412, 1150);
+      addTearDown(tester.view.reset);
+      personalFixture('ASSIGNED');
+      api.feeds['/centers'] = [
+        {
+          'id': 9,
+          'name': 'Kuzey Dayanışma Merkezi',
+          'address': 'Paket alım merkezi',
+          'latitude': 36.21,
+          'longitude': 36.17,
+        },
+      ];
+      await start(tester, stored: true);
+      await openMyDelivery(tester);
+      expect(find.text('Görev Detayı'), findsOneWidget);
+      expect(find.text('#TA-24'), findsOneWidget);
+      expect(find.text('#TA-724'), findsNothing);
+      expect(find.text('Paket alım merkezi'), findsOneWidget);
+      expect(find.text('8 kişi'), findsOneWidget);
+      expect(find.text('5 litre'), findsOneWidget);
+      expect(find.textContaining('Atanma:'), findsOneWidget);
+      expect(find.text('Merkez–Teslimat Mesafesi'), findsOneWidget);
+      expect(find.text('1,429\u00a0km · Kuş uçuşu'), findsOneWidget);
+      expect(find.text('4,1\u00a0km · Kuş uçuşu'), findsNothing);
+      expect(find.text('Merkeze uzaklığın'), findsNothing);
+      final markers = tester
+          .widget<MarkerLayer>(find.byType(MarkerLayer))
+          .markers;
+      expect(markers.map((marker) => marker.point), [
+        const LatLng(36.21, 36.17),
+        const LatLng(36.2, 36.16),
+      ]);
+      expect(
+        tester.widget<AppBar>(find.byType(AppBar)).backgroundColor,
+        Colors.white,
+      );
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(locations.locationCalls, 0);
+      expect(leaveAction, findsOneWidget);
+      await tester.tap(find.byTooltip('Geri'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<WorkListTab>(personalTaskTab).selected, isTrue);
+    },
+  );
+
+  testWidgets(
+    'kişisel görev detayı mevcut konumu kullanır ve merkez hatasında çalışmaya devam eder',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(412, 1150);
+      addTearDown(tester.view.reset);
+      personalFixture('ASSIGNED');
+      api.feeds['/centers'] = 500;
+      final container = await start(tester, stored: true);
+      await container.read(nearbyTasksProvider.notifier).setEnabled(true);
+      locations.devicePoint = const LatLng(0, 0);
+      await openMyDelivery(tester);
+      expect(find.text('Kuzey Dayanışma Merkezi'), findsOneWidget);
+      expect(
+        find.text('Yardım merkezi konumu haritada gösterilemiyor.'),
+        findsOneWidget,
+      );
+      expect(find.text('Merkeze uzaklığın'), findsNothing);
+      expect(find.text('Merkez–Teslimat Mesafesi'), findsNothing);
+      expect(leaveAction, findsOneWidget);
+      api.feeds['/centers'] = [
+        {
+          'id': 9,
+          'name': 'Kuzey Dayanışma Merkezi',
+          'latitude': 36.209,
+          'longitude': 36.1606,
+        },
+      ];
+      final retry = find.text('Merkez bilgilerini tekrar yükle');
+      await tester.ensureVisible(retry);
+      await tester.pumpAndSettle();
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(find.text('Merkeze uzaklığın'), findsOneWidget);
+      expect(find.text('0,7\u00a0km · Kuş uçuşu'), findsOneWidget);
+      expect(find.text('Merkez–Teslimat Mesafesi'), findsOneWidget);
+      expect(find.text('1,002\u00a0km · Kuş uçuşu'), findsOneWidget);
+      expect(locations.locationCalls, 1);
+    },
+  );
+
+  for (final (centerLatitude, deliveryLatitude, mapNote) in [
+    (null, 36.2, 'Yardım merkezi konumu haritada gösterilemiyor.'),
+    (36.21, 91.0, 'Teslimat noktası haritada gösterilemiyor.'),
+  ]) {
+    testWidgets('kişisel görev eksik veya geçersiz konumla açılır ($mapNote)', (
+      tester,
+    ) async {
+      personalFixture('ASSIGNED');
+      api.feeds['/tasks/mine'] = [
+        {...personalDelivery('ASSIGNED'), 'latitude': deliveryLatitude},
+      ];
+      api.feeds['/centers'] = [
+        {
+          'id': 9,
+          'name': 'Kuzey Dayanışma Merkezi',
+          'latitude': centerLatitude,
+          'longitude': 36.17,
+        },
+      ];
+      await start(tester, stored: true);
+      await openMyDelivery(tester);
+      expect(find.text(mapNote), findsOneWidget);
+      expect(find.text('Merkez–Teslimat Mesafesi'), findsNothing);
+      expect(leaveAction, findsOneWidget);
+      expect(locations.locationCalls, 0);
+    });
+  }
+
+  testWidgets('saha görevlisi kişisel görev rotasına erişemez', (tester) async {
+    final container = await start(tester, stored: true);
+    container.read(appRouterProvider).go('/tasks/mine/724');
+    await tester.pumpAndSettle();
+    expect(find.byType(AttendantHomeScreen), findsOneWidget);
+    expect(personalDetail, findsNothing);
+    expect(api.taskCalls, isEmpty);
+  });
+
+  for (final (status, label, stageMessage, finalDate) in [
+    (
+      'PREPARING',
+      'Hazırlanıyor',
+      'Paket yardım merkezinde hazırlanıyor.',
+      'Hazırlanma:',
+    ),
+    (
+      'IN_TRANSIT',
+      'Yolda',
+      'Paket merkezden alındı. Teslimat yolda.',
+      'Merkezden alım:',
+    ),
+    ('DELIVERED', 'Teslim edildi', 'Teslimat tamamlandı.', 'Teslim:'),
+    (
+      'CANCELLED',
+      'İptal edildi',
+      'Görev iptal edildi. Teslimat süreci sona erdi.',
+      'İptal:',
+    ),
+  ]) {
+    testWidgets(
+      'kişisel görev aşaması ve bırakma yetkisi backend durumuna uyar ($status)',
+      (tester) async {
+        personalFixture(status);
+        await start(tester, stored: true);
+        await openMyDelivery(
+          tester,
+          historyFilter: status == 'DELIVERED' || status == 'CANCELLED'
+              ? label
+              : null,
+        );
+        expect(find.text(label), findsWidgets);
+        expect(find.text(stageMessage), findsOneWidget);
+        expect(find.textContaining(finalDate), findsOneWidget);
+        expect(
+          leaveAction,
+          status == 'PREPARING' ? findsOneWidget : findsNothing,
+        );
+        if (status == 'CANCELLED') {
+          expect(find.text('İptal nedeni'), findsOneWidget);
+          expect(find.text('Araç arızalandı'), findsOneWidget);
+        }
+      },
+    );
+  }
+
+  testWidgets(
+    'görev bırakma nedeni doğrulanır ve teslimat bırakılınca üç liste tazelenir',
+    (tester) async {
+      personalFixture('ASSIGNED');
+      final pending = Completer<Object>();
+      api.onLeave = (_) => pending.future;
+      final container = await start(tester, stored: true);
+      await openMyDelivery(tester);
+      await confirmLeave(tester, ' ab ');
+      expect(
+        find.text('Görevi bırakma nedeni en az 3 karakter olmalıdır.'),
+        findsOneWidget,
+      );
+      expect(api.leaveRequests, isEmpty);
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      expect(api.leaveRequests, isEmpty);
+      await tester.tap(leaveAction);
+      await tester.pumpAndSettle();
+      await tester.enterText(leaveReason, '  Araç arızalandı  ');
+      await tester.tap(leaveConfirm);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Görev durumu güncelleniyor…'), findsOneWidget);
+      expect(
+        await container
+            .read(volunteerLeaveProvider.notifier)
+            .leave(724, 'Başka neden'),
+        isNull,
+      );
+      expect(api.leaveRequests, hasLength(1));
+      expect(api.leaveRequests.single.$1, 724);
+      expect(api.leaveRequests.single.$2, {'reason': 'Araç arızalandı'});
+      final before = api.taskCalls.length;
+      api.feeds['/tasks/mine'] = [];
+      api.feeds['/tasks/available'] = [_availableTask(24, 'HIGH')];
+      api.feeds['/tasks/mine?active_only=false'] = [
+        personalDelivery('CANCELLED'),
+      ];
+      pending.complete({'ok': true});
+      await tester.pumpAndSettle();
+      expect(find.text('Görev başarıyla bırakıldı.'), findsOneWidget);
+      expect(tester.widget<WorkListTab>(personalTaskTab).selected, isTrue);
+      expect(find.text('Görevlerim (0)'), findsOneWidget);
+      expect(find.text('Uygun Görevler (1)'), findsOneWidget);
+      expect(
+        api.taskCalls.skip(before),
+        containsAll(['/tasks/mine', '/tasks/available']),
+      );
+      await tapTab(tester, 'Ana Sayfa');
+      expect(find.byType(VolunteerActiveTaskCard), findsNothing);
+      expect(
+        api.taskCalls.skip(before),
+        contains('/tasks/mine?active_only=false'),
+      );
+    },
+  );
+
+  testWidgets(
+    'bırakma reddedilince yola çıkan görevin güncel durumu gösterilir',
+    (tester) async {
+      personalFixture('PREPARING');
+      api.onLeave = (_) {
+        api.feeds['/tasks/mine'] = [personalDelivery('IN_TRANSIT')];
+        return (403, 'raw server detail');
+      };
+      await start(tester, stored: true);
+      await openMyDelivery(tester);
+      await confirmLeave(tester, 'Ulaşım sorunu');
+      expect(personalDetail, findsOneWidget);
+      expect(
+        find.text('Paket merkezden alındı. Teslimat yolda.'),
+        findsOneWidget,
+      );
+      expect(find.text(VolunteerLeaveIssue.forbidden.message), findsWidgets);
+      expect(find.textContaining('raw server detail'), findsNothing);
+      expect(leaveAction, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'zaman aşımı sonrasında yeni POST yerine durum doğrulanır ve iptal kaydı gösterilir',
+    (tester) async {
+      personalFixture('PREPARING');
+      api.onLeave = (options) {
+        api.feeds['/tasks/mine'] = 500;
+        return DioException(
+          requestOptions: options,
+          type: DioExceptionType.receiveTimeout,
+        );
+      };
+      await start(tester, stored: true);
+      await openMyDelivery(tester);
+      await confirmLeave(tester, 'Ulaşım sorunu');
+      expect(find.text(VolunteerLeaveIssue.timeout.message), findsWidgets);
+      expect(leaveAction, findsNothing);
+      api.feeds['/tasks/mine'] = [];
+      api.feeds['/tasks/mine?active_only=false'] = [
+        personalDelivery('CANCELLED'),
+      ];
+      await tester.tap(find.text('Görev durumunu tekrar kontrol et'));
+      await tester.pumpAndSettle();
+      expect(api.leaveRequests, hasLength(1));
+      expect(
+        find.text('Görev iptal edildi. Teslimat süreci sona erdi.'),
+        findsOneWidget,
+      );
+      expect(leaveAction, findsNothing);
+    },
+  );
+
+  testWidgets('bırakma sırasında süresi dolan oturum girişe gider', (
+    tester,
+  ) async {
+    personalFixture('ASSIGNED');
+    api.onLeave = (_) => (401, 'Geçersiz oturum');
+    await start(tester, stored: true);
+    await openMyDelivery(tester);
+    await confirmLeave(tester, 'Ulaşım sorunu');
+    expect(loginButton, findsOneWidget);
+    expect(personalDetail, findsNothing);
+    expect(find.text(VolunteerLeaveIssue.session.message), findsOneWidget);
+  });
+
+  testWidgets(
+    'başkasının teslimat bağlantısı görev bilgisi veya bırakma eylemi açmaz',
+    (tester) async {
+      personalFixture('ASSIGNED');
+      final container = await start(tester, stored: true);
+      container.read(appRouterProvider).go('/tasks/mine/24');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Bu teslimat görevleriniz arasında bulunamadı.'),
+        findsOneWidget,
+      );
+      expect(find.text('#TA-24'), findsNothing);
+      expect(leaveAction, findsNothing);
+      expect(api.leaveRequests, isEmpty);
+    },
+  );
+
+  testWidgets('kişisel görev 320 dp ve büyük metinle kaydırılabilir', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 700);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    personalFixture('ASSIGNED');
+    await start(tester, stored: true);
+    await openMyDelivery(tester);
+    final button = tester.getRect(leaveAction);
+    final scrollable = find
+        .descendant(of: personalDetail, matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Teslimat Bilgileri'),
+      230,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(leaveAction), button);
+    await tester.tap(leaveAction);
+    await tester.pumpAndSettle();
+    expect(leaveReason, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'uygun görev kartları gerçek alanları ve arama sonuç sayılarını gösterir',
@@ -2032,9 +2459,17 @@ void main() {
 
       await tester.tap(find.text('Aktif Görevim'));
       await tester.pumpAndSettle();
-      expect(tester.widget<WorkListTab>(personalTaskTab).selected, isTrue);
-      expect(find.text('Kişisel görev teslimat adresi'), findsOneWidget);
-      await tapTab(tester, 'Ana Sayfa');
+      expect(
+        tester
+            .widget<VolunteerPersonalTaskDetailScreen>(
+              find.byType(VolunteerPersonalTaskDetailScreen),
+            )
+            .deliveryId,
+        1039,
+      );
+      expect(find.text('Kişisel görev teslimat adresi'), findsNWidgets(2));
+      await tester.tap(find.byTooltip('Geri'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Tümünü Gör'));
       await tester.pumpAndSettle();
       expect(tester.widget<WorkListTab>(availableTaskTab).selected, isTrue);
