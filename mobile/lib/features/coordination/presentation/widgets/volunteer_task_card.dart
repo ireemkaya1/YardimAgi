@@ -8,10 +8,16 @@ import 'work_list_card_parts.dart';
 import 'work_status.dart';
 
 class VolunteerTaskCard extends StatelessWidget {
-  const VolunteerTaskCard({super.key, required this.task, this.onTap});
+  const VolunteerTaskCard({
+    super.key,
+    required this.task,
+    this.onTap,
+    this.volunteerDistanceKm,
+  });
 
   final VolunteerTask task;
   final VoidCallback? onTap;
+  final double? volunteerDistanceKm;
 
   @override
   Widget build(BuildContext context) {
@@ -107,6 +113,15 @@ class VolunteerTaskCard extends StatelessWidget {
                                   .trimRight(),
                         ),
                     ],
+                  ),
+                ],
+                if (volunteerDistanceKm case final nearbyDistance?) ...[
+                  const SizedBox(height: AppSpace.xs),
+                  WorkListFact(
+                    icon: Icons.my_location_rounded,
+                    label:
+                        'Merkeze uzaklığın: ${workDistanceLabel(nearbyDistance, fractionDigits: 1)}\u00a0km (kuş uçuşu)',
+                    color: AppPalette.emerald,
                   ),
                 ],
                 if (distance != null && distance.isFinite && distance >= 0) ...[

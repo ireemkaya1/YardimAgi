@@ -7,7 +7,8 @@ enum VolunteerTaskOrder {
   urgency('Aciliyete göre'),
   newest('En yeni önce'),
   oldest('En eski önce'),
-  distance('Merkezden teslimata en kısa kuş uçuşu mesafe');
+  distance('Merkezden teslimata en kısa kuş uçuşu mesafe'),
+  nearestCenter('Bana en yakın merkez');
 
   const VolunteerTaskOrder(this.label);
 
@@ -40,6 +41,7 @@ class VolunteerTaskFilters {
     List<VolunteerTask> tasks, {
     required bool personal,
     required String query,
+    Map<int, double>? centerDistances,
   }) {
     final search = foldWorkSearch(query);
     final reference = _requestReference.firstMatch(search)?.group(1);
@@ -67,6 +69,10 @@ class VolunteerTaskFilters {
         ),
         VolunteerTaskOrder.oldest => _compare(_sortDate(a), _sortDate(b)),
         VolunteerTaskOrder.distance => _compare(a.distanceKm, b.distanceKm),
+        VolunteerTaskOrder.nearestCenter => _compare(
+          centerDistances?[a.centerId],
+          centerDistances?[b.centerId],
+        ),
       };
       return comparison == 0 ? leftIndex.compareTo(rightIndex) : comparison;
     });

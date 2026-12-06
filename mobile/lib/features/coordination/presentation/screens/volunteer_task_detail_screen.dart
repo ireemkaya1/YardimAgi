@@ -9,6 +9,7 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_surfaces.dart';
 import '../../data/volunteer_task.dart';
 import '../../data/work_repository.dart';
+import '../nearby_tasks_controller.dart';
 import '../volunteer_claim_controller.dart';
 import '../widgets/volunteer_task_details.dart';
 import '../work_providers.dart';
@@ -136,6 +137,9 @@ class _VolunteerTaskDetailScreenState
     final centers = centerId == null
         ? null
         : ref.watch(volunteerCentersProvider);
+    final volunteerCenterDistance = centerId == null
+        ? null
+        : ref.watch(nearbyCenterDistancesProvider)?.asData?.value[centerId];
     final activeTasks = currentVolunteerTasks(active);
     final hasActive =
         activeTasks?.any((task) => task.status?.isActive == true) ?? false;
@@ -200,6 +204,7 @@ class _VolunteerTaskDetailScreenState
                     VolunteerTaskDetails(
                       task: task,
                       center: centers?.value?[centerId],
+                      volunteerDistanceKm: volunteerCenterDistance,
                       centerLoading: centers?.isLoading ?? false,
                       centerUnavailable: centers?.hasError ?? false,
                       onRetryCenter: () =>
