@@ -3,6 +3,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../data/delivery_address.dart';
+import '../../data/nearby_task_distances.dart';
 import '../../data/volunteer_task.dart';
 import '../request_list_filters.dart' show requestListId;
 import 'volunteer_task_map.dart';
@@ -34,15 +35,6 @@ class VolunteerTaskDetails extends StatelessWidget {
     final type = Theme.of(context).textTheme;
     final urgency = task.urgency;
     final address = _text(task.address) ?? 'Adres belirtilmemiş';
-    final centerName =
-        _text(center?.name) ??
-        _text(task.centerName) ??
-        'Merkez bilgisi bulunamadı';
-    final centerAddress = _text(center?.address);
-    final distance = task.distanceKm;
-    final pickup = _mapPoint(center?.latitude, center?.longitude);
-    final dropoff = _mapPoint(task.latitude, task.longitude);
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -82,6 +74,60 @@ class VolunteerTaskDetails extends StatelessWidget {
           notice,
         ],
         const SizedBox(height: AppSpace.lg),
+        VolunteerTaskLocation(
+          task: task,
+          center: center,
+          volunteerDistanceKm: volunteerDistanceKm,
+          centerLoading: centerLoading,
+          centerUnavailable: centerUnavailable,
+          onRetryCenter: onRetryCenter,
+        ),
+        const SizedBox(height: AppSpace.lg),
+        VolunteerTaskSupplies(task: task),
+      ],
+    );
+  }
+}
+
+class VolunteerTaskLocation extends StatelessWidget {
+  const VolunteerTaskLocation({
+    super.key,
+    required this.task,
+    this.center,
+    this.volunteerDistanceKm,
+    this.centerLoading = false,
+    this.centerUnavailable = false,
+    this.onRetryCenter,
+  });
+
+  final VolunteerTask task;
+  final VolunteerPickupCenter? center;
+  final double? volunteerDistanceKm;
+  final bool centerLoading;
+  final bool centerUnavailable;
+  final VoidCallback? onRetryCenter;
+
+  @override
+  Widget build(BuildContext context) {
+    final address = _text(task.address) ?? 'Adres belirtilmemiş';
+    final centerName =
+        _text(center?.name) ??
+        _text(task.centerName) ??
+        'Merkez bilgisi bulunamadı';
+    final centerAddress = _text(center?.address);
+    final pickup = _mapPoint(center?.latitude, center?.longitude);
+    final dropoff = _mapPoint(task.latitude, task.longitude);
+    final personal = task.deliveryId != null;
+    final distance = switch ((personal, pickup, dropoff)) {
+      (false, _, _) => task.distanceKm,
+      (true, final from?, final to?) => haversineKm(from, to),
+      _ => null,
+    };
+    final validDistance =
+        distance != null && distance.isFinite && distance >= 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         Card(
           color: AppPalette.softMint,
           child: Padding(
@@ -110,14 +156,16 @@ class VolunteerTaskDetails extends StatelessWidget {
                   title: 'Teslimat Adresi',
                   value: address,
                 ),
-                const SizedBox(height: AppSpace.sm),
-                _LocationFact(
-                  icon: Icons.straighten_rounded,
-                  title: 'Merkez–Teslimat Mesafesi',
-                  value: distance != null && distance.isFinite && distance >= 0
-                      ? '${workDistanceLabel(distance)}\u00a0km · Kuş uçuşu'
-                      : 'Mesafe belirtilmemiş.',
-                ),
+                if (!personal || validDistance) ...[
+                  const SizedBox(height: AppSpace.sm),
+                  _LocationFact(
+                    icon: Icons.straighten_rounded,
+                    title: 'Merkez–Teslimat Mesafesi',
+                    value: validDistance
+                        ? '${workDistanceLabel(distance)}\u00a0km · Kuş uçuşu'
+                        : 'Mesafe belirtilmemiş.',
+                  ),
+                ],
                 if (volunteerDistanceKm case final nearbyDistance?) ...[
                   const SizedBox(height: AppSpace.sm),
                   _LocationFact(
@@ -149,7 +197,32 @@ class VolunteerTaskDetails extends StatelessWidget {
           _mapNote(context, 'Yardım merkezi konumu haritada gösterilemiyor.'),
         if (pickup != null && dropoff == null)
           _mapNote(context, 'Teslimat noktası haritada gösterilemiyor.'),
-        const SizedBox(height: AppSpace.lg),
+      ],
+    );
+  }
+
+  Widget _mapNote(BuildContext context, String message) => Padding(
+    padding: const EdgeInsets.only(top: AppSpace.xs),
+    child: Text(
+      message,
+      style: Theme.of(
+        context,
+      ).textTheme.bodySmall?.copyWith(color: AppPalette.muted),
+    ),
+  );
+}
+
+class VolunteerTaskSupplies extends StatelessWidget {
+  const VolunteerTaskSupplies({super.key, required this.task});
+
+  final VolunteerTask task;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         Semantics(
           header: true,
           child: Text('Yardım İhtiyaçları', style: type.titleLarge),
@@ -201,25 +274,15 @@ class VolunteerTaskDetails extends StatelessWidget {
       ],
     );
   }
+}
 
-  Widget _mapNote(BuildContext context, String message) => Padding(
-    padding: const EdgeInsets.only(top: AppSpace.xs),
-    child: Text(
-      message,
-      style: Theme.of(
-        context,
-      ).textTheme.bodySmall?.copyWith(color: AppPalette.muted),
-    ),
-  );
+String? _text(String? value) =>
+    value == null || value.trim().isEmpty ? null : value.trim();
 
-  String? _text(String? value) =>
-      value == null || value.trim().isEmpty ? null : value.trim();
-
-  LatLng? _mapPoint(num? latitude, num? longitude) {
-    if (latitude == null || longitude == null) return null;
-    final point = LatLng(latitude.toDouble(), longitude.toDouble());
-    return isDeliveryPoint(point) ? point : null;
-  }
+LatLng? _mapPoint(num? latitude, num? longitude) {
+  if (latitude == null || longitude == null) return null;
+  final point = LatLng(latitude.toDouble(), longitude.toDouble());
+  return isDeliveryPoint(point) ? point : null;
 }
 
 class _LocationFact extends StatelessWidget {

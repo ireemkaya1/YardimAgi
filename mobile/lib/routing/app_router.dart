@@ -12,6 +12,7 @@ import '../features/coordination/presentation/screens/new_request_screen.dart';
 import '../features/coordination/presentation/screens/request_detail_screen.dart';
 import '../features/coordination/presentation/screens/request_list_screen.dart';
 import '../features/coordination/presentation/screens/volunteer_home_screen.dart';
+import '../features/coordination/presentation/screens/volunteer_personal_task_detail_screen.dart';
 import '../features/coordination/presentation/screens/volunteer_task_detail_screen.dart';
 import '../features/coordination/presentation/screens/volunteer_task_list_screen.dart';
 import 'role_shell.dart';
@@ -21,6 +22,7 @@ abstract final class AppRouteNames {
   static const session = 'session';
   static const requestDetail = 'requestDetail';
   static const volunteerTaskDetail = 'volunteerTaskDetail';
+  static const volunteerPersonalTaskDetail = 'volunteerPersonalTaskDetail';
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -49,12 +51,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             : id == null || id < 1
             ? RoleTab.requests.path
             : path;
-      } else if (route.topRoute?.name == AppRouteNames.volunteerTaskDetail) {
-        final id = int.tryParse(route.pathParameters['requestId'] ?? '');
+      } else if (route.topRoute?.name == AppRouteNames.volunteerTaskDetail ||
+          route.topRoute?.name == AppRouteNames.volunteerPersonalTaskDetail) {
+        final personal =
+            route.topRoute?.name == AppRouteNames.volunteerPersonalTaskDetail;
+        final id = int.tryParse(
+          route.pathParameters[personal ? 'deliveryId' : 'requestId'] ?? '',
+        );
         destination = user.role != UserRole.volunteer
             ? RoleTab.home.path
             : id == null || id < 1
-            ? RoleTab.tasks.path
+            ? personal
+                  ? '${RoleTab.tasks.path}?view=mine'
+                  : RoleTab.tasks.path
             : path;
       } else {
         final tabs = RoleTab.forRole(user.role);
@@ -86,7 +95,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           if (user == null) return const SizedBox.shrink();
           final path = switch (state.topRoute?.name) {
             AppRouteNames.requestDetail => RoleTab.requests.path,
-            AppRouteNames.volunteerTaskDetail => RoleTab.tasks.path,
+            AppRouteNames.volunteerTaskDetail ||
+            AppRouteNames.volunteerPersonalTaskDetail => RoleTab.tasks.path,
             _ => state.uri.path,
           };
           return RoleShell(
@@ -114,10 +124,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                       : VolunteerHomeScreen(
                           onViewAvailable: () =>
                               context.goNamed(RoleTab.tasks.name),
-                          onViewMine: () => context.goNamed(
-                            RoleTab.tasks.name,
-                            queryParameters: {'view': 'mine'},
-                          ),
+                          onOpenDelivery: (id) =>
+                              _openVolunteerDelivery(context, id),
                           onOpenTask: (id) => _openVolunteerTask(context, id),
                         ),
                 RoleTab.requests => _requestList(context, state),
@@ -138,6 +146,27 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 if (tab == RoleTab.tasks)
                   GoRoute(
                     parentNavigatorKey: rootNavigator,
+                    path: 'mine/:deliveryId',
+                    name: AppRouteNames.volunteerPersonalTaskDetail,
+                    builder: (context, state) {
+                      final id = int.parse(state.pathParameters['deliveryId']!);
+                      return VolunteerPersonalTaskDetailScreen(
+                        key: ValueKey(id),
+                        deliveryId: id,
+                        onBack: () {
+                          if (context.canPop()) {
+                            context.pop();
+                          } else {
+                            _goToMyTasks(context);
+                          }
+                        },
+                        onLeft: () => _goToMyTasks(context),
+                      );
+                    },
+                  ),
+                if (tab == RoleTab.tasks)
+                  GoRoute(
+                    parentNavigatorKey: rootNavigator,
                     path: ':requestId',
                     name: AppRouteNames.volunteerTaskDetail,
                     builder: (context, state) {
@@ -152,10 +181,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                             context.goNamed(RoleTab.tasks.name);
                           }
                         },
-                        onClaimed: () => context.goNamed(
-                          RoleTab.tasks.name,
-                          queryParameters: {'view': 'mine'},
-                        ),
+                        onClaimed: () => _goToMyTasks(context),
                       );
                     },
                   ),
@@ -184,11 +210,14 @@ Widget _requestList(BuildContext context, GoRouterState state) {
 }
 
 Widget _taskList(BuildContext context, GoRouterState state) {
-  final mine = state.uri.queryParameters['view'] == 'mine';
+  final mine =
+      state.uri.queryParameters['view'] == 'mine' ||
+      state.uri.path.startsWith('${RoleTab.tasks.path}/mine/');
   return VolunteerTaskListScreen(
     key: ValueKey(mine),
     initialMine: mine,
     onOpenTask: (id) => _openVolunteerTask(context, id),
+    onOpenDelivery: (id) => _openVolunteerDelivery(context, id),
   );
 }
 
@@ -197,6 +226,15 @@ void _openVolunteerTask(BuildContext context, int id) =>
       AppRouteNames.volunteerTaskDetail,
       pathParameters: {'requestId': '$id'},
     );
+
+void _openVolunteerDelivery(BuildContext context, int id) =>
+    context.pushNamed<void>(
+      AppRouteNames.volunteerPersonalTaskDetail,
+      pathParameters: {'deliveryId': '$id'},
+    );
+
+void _goToMyTasks(BuildContext context) =>
+    context.goNamed(RoleTab.tasks.name, queryParameters: {'view': 'mine'});
 
 void _openRequest(BuildContext context, int id) {
   context.pushNamed<void>(
