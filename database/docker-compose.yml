@@ -31,6 +31,10 @@ services:
       # Demo veri (isteğe bağlı) - istemezseniz bu satırı silin
       - ./initdb/02_demo.sql:/docker-entrypoint-initdb.d/02_demo.sql:ro
       - ./initdb/03_blok_icerigi.sql:/docker-entrypoint-initdb.d/03_blok_icerigi.sql:ro
+      # QR kuralları: prepare yalnızca merkez görevlisine, beklenen teslimat kontrolü
+      - ./initdb/04_qr_kurallari.sql:/docker-entrypoint-initdb.d/04_qr_kurallari.sql:ro
+      # Blockchain çapaları
+      - ./initdb/05_capa.sql:/docker-entrypoint-initdb.d/05_capa.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
