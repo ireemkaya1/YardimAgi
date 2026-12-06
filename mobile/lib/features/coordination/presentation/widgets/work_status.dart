@@ -26,10 +26,12 @@ String workDateLabel(DateTime date) {
       '${two(local.hour)}:${two(local.minute)}';
 }
 
-String workDistanceLabel(num distance) => distance
-    .toStringAsFixed(3)
-    .replaceFirst(RegExp(r'\.?0+$'), '')
-    .replaceFirst('.', ',');
+String workDistanceLabel(num distance, {int fractionDigits = 3}) {
+  final formatted = distance.toStringAsFixed(fractionDigits);
+  return fractionDigits == 0
+      ? formatted
+      : formatted.replaceFirst(RegExp(r'\.?0+$'), '').replaceFirst('.', ',');
+}
 
 class WorkStatusBadge extends StatelessWidget {
   const WorkStatusBadge(this.label, this.tone, {super.key, this.textStyle});

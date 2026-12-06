@@ -22,6 +22,7 @@ import 'package:yardim_agi/features/coordination/presentation/screens/request_li
 import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_home_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_task_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/volunteer_claim_controller.dart';
+import 'package:yardim_agi/features/coordination/presentation/nearby_tasks_controller.dart';
 import 'package:yardim_agi/features/coordination/presentation/request_list_filters.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/request_filters_sheet.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/dashboard_request_group.dart';
@@ -91,6 +92,10 @@ class _DeliveryLocations extends DeliveryLocations {
   List<LatLng> lookupCandidates = [];
   bool lookupFails = false;
   bool reverseFails = false;
+  Future<LatLng> Function()? readDevicePoint;
+  int locationCalls = 0;
+  int appSettingsCalls = 0;
+  int locationSettingsCalls = 0;
 
   @override
   Future<List<LatLng>> lookup(String address) async {
@@ -100,7 +105,23 @@ class _DeliveryLocations extends DeliveryLocations {
   }
 
   @override
-  Future<LatLng> currentPoint() async => devicePoint;
+  Future<LatLng> currentPoint() async {
+    locationCalls++;
+    final read = readDevicePoint;
+    return read == null ? devicePoint : await read();
+  }
+
+  @override
+  Future<bool> openAppSettings() async {
+    appSettingsCalls++;
+    return true;
+  }
+
+  @override
+  Future<bool> openLocationSettings() async {
+    locationSettingsCalls++;
+    return true;
+  }
 
   @override
   Future<ResolvedDeliveryAddress?> reverseLookup(LatLng point) async {
@@ -1602,6 +1623,325 @@ void main() {
       }),
     );
   }
+
+  final nearbySwitch = find.widgetWithText(
+    SwitchListTile,
+    'Yakınımdaki Görevler',
+  );
+
+  void nearbyFixture(WidgetTester tester) {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(412, 1500);
+    addTearDown(tester.view.reset);
+    api.role = 'VOLUNTEER';
+    locations.devicePoint = const LatLng(0, 0);
+    api.feeds['/tasks/available'] = [
+      for (var id = 1; id <= 6; id++)
+        {
+          ..._availableTask(id, id == 2 ? 'LOW' : 'HIGH'),
+          'center_id': id,
+          'longitude': null,
+          'latitude': null,
+          'address': id == 1 ? 'Çınar Mahallesi' : 'Güney Mahallesi',
+          'distance_km': 1.365,
+        },
+    ];
+    api.feeds['/centers'] = [
+      for (final (index, lat) in [0.0432, 0.132, 0.32, 0.6, 1.1, 91.0].indexed)
+        {
+          'id': index + 1,
+          'name': 'Kuzey Dayanışma Merkezi',
+          'latitude': lat,
+          'longitude': 0,
+          'address': 'Merkez adresi',
+        },
+    ];
+  }
+
+  Future<void> toggleNearby(WidgetTester tester) async {
+    await tester.ensureVisible(nearbySwitch);
+    await tester.tap(nearbySwitch);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'yakınlık açıkça etkinleşir, dört yarıçap uygulanır ve kapatma ile temizleme listeyi geri getirir',
+    (tester) async {
+      nearbyFixture(tester);
+      await start(tester, stored: true);
+      await tapTab(tester, 'Görevler');
+      expect(locations.locationCalls, 0);
+      expect(api.feedCalls.where((path) => path == '/centers'), isEmpty);
+      expect(tester.widget<SwitchListTile>(nearbySwitch).value, isFalse);
+      expect(find.text('Uygun Görevler (6)'), findsOneWidget);
+
+      await toggleNearby(tester);
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '25 km'))
+            .selected,
+        isTrue,
+      );
+      expect(find.text('Uygun Görevler (2)'), findsOneWidget);
+      expect(
+        find.textContaining('1 görevin yardım merkezi konumu'),
+        findsOneWidget,
+      );
+      for (final (radius, count) in [(10, 1), (50, 3), (100, 4), (25, 2)]) {
+        await tester.tap(find.widgetWithText(ChoiceChip, '$radius km'));
+        await tester.pumpAndSettle();
+        expect(find.text('Uygun Görevler ($count)'), findsOneWidget);
+      }
+      await pickTaskFilters(tester, ['Yüksek'], active: true);
+      await tester.enterText(taskSearch, 'GÜNEY');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Seçilen mesafede uygun görev bulunamadı.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Aramayı temizle'));
+      await tester.pumpAndSettle();
+      expect(find.text('Uygun Görevler (1)'), findsOneWidget);
+      await toggleNearby(tester);
+      expect(find.text('Uygun Görevler (5)'), findsOneWidget);
+      expect(find.text('#TA-3'), findsOneWidget);
+      await toggleNearby(tester);
+      await tester.tap(find.widgetWithText(ChoiceChip, '100 km'));
+      await tester.pumpAndSettle();
+      await pickTaskFilters(tester, ['Temizle'], active: true);
+      expect(tester.widget<SwitchListTile>(nearbySwitch).value, isFalse);
+      expect(find.text('Uygun Görevler (6)'), findsOneWidget);
+      await toggleNearby(tester);
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '25 km'))
+            .selected,
+        isTrue,
+      );
+      expect(locations.locationCalls, 1);
+      expect(api.feedCalls.where((path) => path == '/centers'), hasLength(1));
+      await tester.tap(personalTaskTab);
+      await tester.pumpAndSettle();
+      expect(nearbySwitch, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'yakın merkez sırası izin istemez, detay iki ayrı mesafeyi gösterir ve görev üstlenilir',
+    (tester) async {
+      nearbyFixture(tester);
+      locations.devicePoint = const LatLng(0.1536, 0);
+      api.onClaim = (_) {
+        api.feeds['/tasks/available'] = [];
+        api.feeds['/tasks/mine'] = [
+          {..._personalTask(2, 'ASSIGNED'), 'id': 723},
+        ];
+        return {'delivery_id': 723};
+      };
+      await start(tester, stored: true);
+      await tapTab(tester, 'Görevler');
+      await pickTaskFilters(tester, ['Bana en yakın merkez']);
+      expect(locations.locationCalls, 0);
+      expect(
+        find.textContaining('Yakınlığa göre sıralamak için'),
+        findsOneWidget,
+      );
+      await toggleNearby(tester);
+      expect(
+        tester.getTopLeft(find.text('#TA-2')).dy,
+        lessThan(tester.getTopLeft(find.text('#TA-1')).dy),
+      );
+      expect(
+        find.text('Merkeze uzaklığın: 2,4\u00a0km (kuş uçuşu)'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('#TA-2'));
+      await tester.pumpAndSettle();
+      expect(find.text('Merkeze uzaklığın'), findsOneWidget);
+      expect(find.text('2,4\u00a0km · Kuş uçuşu'), findsOneWidget);
+      expect(find.text('1,365\u00a0km · Kuş uçuşu'), findsOneWidget);
+      expect(locations.locationCalls, 1);
+      expect(api.feedCalls.where((path) => path == '/centers'), hasLength(1));
+      await showClaimDialog(tester);
+      await tester.tap(dialogClaim);
+      await tester.pumpAndSettle();
+      expect(api.claimRequests, [2]);
+      expect(find.text('Görev başarıyla üstlenildi.'), findsOneWidget);
+      expect(tester.widget<WorkListTab>(personalTaskTab).selected, isTrue);
+      expect(find.textContaining('Merkeze uzaklığın'), findsNothing);
+    },
+  );
+
+  for (final (name, error, message, settings) in [
+    (
+      'izin reddi',
+      const LocationIssue('fixture', kind: LocationIssueKind.denied),
+      'Konum izni verilmedi.',
+      'Uygulama ayarları',
+    ),
+    (
+      'kalıcı izin reddi',
+      const LocationIssue('fixture', kind: LocationIssueKind.deniedForever),
+      'Konum izni kapalı.',
+      'Uygulama ayarları',
+    ),
+    (
+      'konum servisi kapalı',
+      const LocationIssue('fixture', kind: LocationIssueKind.servicesDisabled),
+      'Konum hizmetleri kapalı.',
+      'Konum ayarları',
+    ),
+    (
+      'zaman aşımı',
+      TimeoutException('fixture'),
+      'Konum alınırken zaman aşımı oldu.',
+      null,
+    ),
+    (
+      'konum yok',
+      const LocationIssue('fixture'),
+      'Geçerli bir cihaz konumu alınamadı.',
+      null,
+    ),
+  ]) {
+    testWidgets(
+      'yakınlık hatasında görevler açık kalır ve yeniden denenebilir ($name)',
+      (tester) async {
+        nearbyFixture(tester);
+        locations.readDevicePoint = () async => throw error;
+        await start(tester, stored: true);
+        await tapTab(tester, 'Görevler');
+        await toggleNearby(tester);
+        expect(find.textContaining(message), findsOneWidget);
+        expect(find.text('Uygun Görevler (6)'), findsOneWidget);
+        expect(find.textContaining('Merkeze uzaklığın:'), findsNothing);
+        expect(api.feedCalls.where((path) => path == '/centers'), isEmpty);
+        if (settings != null) {
+          await tester.tap(find.text(settings));
+          await tester.pumpAndSettle();
+          expect(
+            locations.locationSettingsCalls,
+            settings == 'Konum ayarları' ? 1 : 0,
+          );
+          expect(
+            locations.appSettingsCalls,
+            settings == 'Uygulama ayarları' ? 1 : 0,
+          );
+        }
+        locations.readDevicePoint = null;
+        await tester.tap(find.text('Konumu tekrar dene'));
+        await tester.pumpAndSettle();
+        expect(find.text('Uygun Görevler (2)'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets(
+    'merkez API hatasında tüm görevler gösterilir ve GPS tekrarlanmadan merkezler yenilenir',
+    (tester) async {
+      nearbyFixture(tester);
+      final centers = api.feeds['/centers']!;
+      api.feeds['/centers'] = 500;
+      await start(tester, stored: true);
+      await tapTab(tester, 'Görevler');
+      await toggleNearby(tester);
+      expect(
+        find.textContaining('Yardım merkezi konumları yüklenemedi'),
+        findsOneWidget,
+      );
+      expect(find.text('Uygun Görevler (6)'), findsOneWidget);
+      api.feeds['/centers'] = centers;
+      await tester.tap(find.text('Merkezleri tekrar yükle'));
+      await tester.pumpAndSettle();
+      expect(find.text('Uygun Görevler (2)'), findsOneWidget);
+      expect(locations.locationCalls, 1);
+      expect(api.feedCalls.where((path) => path == '/centers'), hasLength(2));
+    },
+  );
+
+  testWidgets('tek GPS isteği çalışır ve eski sonuç yeni açılışa uygulanmaz', (
+    tester,
+  ) async {
+    nearbyFixture(tester);
+    final old = Completer<LatLng>();
+    final pending = Completer<LatLng>();
+    locations.readDevicePoint = () =>
+        locations.locationCalls == 1 ? old.future : pending.future;
+    final container = await start(tester, stored: true);
+    await tapTab(tester, 'Görevler');
+    await toggleNearby(tester);
+    final controller = container.read(nearbyTasksProvider.notifier);
+    await controller.refresh();
+    expect(locations.locationCalls, 1);
+    await toggleNearby(tester);
+    await toggleNearby(tester);
+    expect(locations.locationCalls, 1);
+    old.complete(const LatLng(1, 0));
+    await tester.pumpAndSettle();
+    expect(locations.locationCalls, 2);
+    expect(container.read(nearbyTasksProvider).point, isNull);
+    pending.complete(const LatLng(0, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Uygun Görevler (2)'), findsOneWidget);
+    locations.readDevicePoint = null;
+    locations.devicePoint = const LatLng(0.6, 0);
+    await tester.tap(find.text('Konumu yenile'));
+    await tester.pumpAndSettle();
+    expect(locations.locationCalls, 3);
+    expect(find.text('#TA-4'), findsOneWidget);
+    expect(find.text('#TA-1'), findsNothing);
+    expect(api.feedCalls.where((path) => path == '/centers'), hasLength(1));
+  });
+
+  testWidgets(
+    'çıkış cihaz konumunu temizler ve bekleyen GPS yanıtı sonraki hesaba geçmez',
+    (tester) async {
+      nearbyFixture(tester);
+      final container = await start(tester, stored: true);
+      await tapTab(tester, 'Görevler');
+      await toggleNearby(tester);
+      expect(container.read(nearbyTasksProvider).point, const LatLng(0, 0));
+      final pending = Completer<LatLng>();
+      locations.readDevicePoint = () => pending.future;
+      await tester.tap(find.text('Konumu yenile'));
+      await tester.pumpAndSettle();
+      await container.read(authControllerProvider.notifier).logout();
+      await tester.pumpAndSettle();
+      expect(container.read(nearbyTasksProvider).point, isNull);
+      api = _Api(UniqueKey().toString())..role = 'VOLUNTEER';
+      container.read(apiClientProvider).httpClientAdapter = api;
+      await submit(tester);
+      await tapTab(tester, 'Görevler');
+      pending.complete(const LatLng(1, 0));
+      await tester.pumpAndSettle();
+      final nearby = container.read(nearbyTasksProvider);
+      expect(nearby.point, isNull);
+      expect(nearby.enabled, isFalse);
+      expect(nearby.radiusKm, 25);
+      expect(api.feedCalls.where((path) => path == '/centers'), isEmpty);
+    },
+  );
+
+  testWidgets('yakınlık kontrolleri 320 dp ve büyük yazıyla erişilebilir', (
+    tester,
+  ) async {
+    nearbyFixture(tester);
+    tester.view.physicalSize = const Size(320, 730);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await start(tester, stored: true);
+    await tapTab(tester, 'Görevler');
+    await toggleNearby(tester);
+    final radius = find.widgetWithText(ChoiceChip, '100 km');
+    await tester.ensureVisible(radius);
+    await tester.tap(radius);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(radius).selected, isTrue);
+    final refresh = find.text('Konumu yenile');
+    await tester.ensureVisible(refresh);
+    expect(refresh.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   Finder volunteerCount(String title, String value) => find.descendant(
     of: find.byKey(ValueKey(title)),

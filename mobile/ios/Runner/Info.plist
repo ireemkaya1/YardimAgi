@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Teslimat noktasındayken seçiminizle talebe cihaz konumunu eklemek için konum izni gerekir.</string>
+	<string>Seçiminizle yakın yardım merkezlerini bulmak veya teslimat noktasını talebe eklemek için konum izni gerekir.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

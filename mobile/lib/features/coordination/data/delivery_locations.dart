@@ -9,9 +9,15 @@ export 'delivery_address.dart' show isDeliveryPoint;
 
 final deliveryLocationsProvider = Provider((ref) => DeliveryLocations());
 
+enum LocationIssueKind { unavailable, servicesDisabled, denied, deniedForever }
+
 class LocationIssue implements Exception {
-  const LocationIssue(this.message);
+  const LocationIssue(
+    this.message, {
+    this.kind = LocationIssueKind.unavailable,
+  });
   final String message;
+  final LocationIssueKind kind;
 }
 
 class DeliveryLocations {
@@ -49,6 +55,7 @@ class DeliveryLocations {
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw const LocationIssue(
         'Konum hizmetleri kapalı. Ayarlardan açabilir veya haritadan seçebilirsiniz.',
+        kind: LocationIssueKind.servicesDisabled,
       );
     }
     var permission = await Geolocator.checkPermission();
@@ -57,8 +64,11 @@ class DeliveryLocations {
     }
     if (permission != LocationPermission.whileInUse &&
         permission != LocationPermission.always) {
-      throw const LocationIssue(
+      throw LocationIssue(
         'Konum izni verilmedi. Ayarlardan izin verebilir veya haritadan seçebilirsiniz.',
+        kind: permission == LocationPermission.deniedForever
+            ? LocationIssueKind.deniedForever
+            : LocationIssueKind.denied,
       );
     }
     final position = await Geolocator.getCurrentPosition(
@@ -72,4 +82,8 @@ class DeliveryLocations {
     }
     return point;
   }
+
+  Future<bool> openAppSettings() => Geolocator.openAppSettings();
+
+  Future<bool> openLocationSettings() => Geolocator.openLocationSettings();
 }

@@ -14,6 +14,7 @@ class VolunteerTaskDetails extends StatelessWidget {
     super.key,
     required this.task,
     this.center,
+    this.volunteerDistanceKm,
     this.centerLoading = false,
     this.centerUnavailable = false,
     this.onRetryCenter,
@@ -22,6 +23,7 @@ class VolunteerTaskDetails extends StatelessWidget {
 
   final VolunteerTask task;
   final VolunteerPickupCenter? center;
+  final double? volunteerDistanceKm;
   final bool centerLoading;
   final bool centerUnavailable;
   final VoidCallback? onRetryCenter;
@@ -116,6 +118,15 @@ class VolunteerTaskDetails extends StatelessWidget {
                       ? '${workDistanceLabel(distance)}\u00a0km · Kuş uçuşu'
                       : 'Mesafe belirtilmemiş.',
                 ),
+                if (volunteerDistanceKm case final nearbyDistance?) ...[
+                  const SizedBox(height: AppSpace.sm),
+                  _LocationFact(
+                    icon: Icons.my_location_rounded,
+                    title: 'Merkeze uzaklığın',
+                    value:
+                        '${workDistanceLabel(nearbyDistance, fractionDigits: 1)}\u00a0km · Kuş uçuşu',
+                  ),
+                ],
                 if (centerUnavailable && onRetryCenter != null)
                   Align(
                     alignment: AlignmentDirectional.centerStart,
