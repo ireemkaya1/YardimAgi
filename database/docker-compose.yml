@@ -35,6 +35,8 @@ services:
       - ./initdb/04_qr_kurallari.sql:/docker-entrypoint-initdb.d/04_qr_kurallari.sql:ro
       # Blockchain çapaları
       - ./initdb/05_capa.sql:/docker-entrypoint-initdb.d/05_capa.sql:ro
+      # QR önizleme ve onayda teslimat kontrolü
+      - ./initdb/06_qr_onizleme.sql:/docker-entrypoint-initdb.d/06_qr_onizleme.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
