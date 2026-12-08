@@ -12,11 +12,13 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:yardim_agi/core/theme/app_theme.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_locations.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_address.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/attendant_home_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_map_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/delivery_qr_screens.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_list_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_home_screen.dart';
@@ -25,8 +27,10 @@ import 'package:yardim_agi/features/coordination/presentation/screens/volunteer_
 import 'package:yardim_agi/features/coordination/presentation/volunteer_claim_controller.dart';
 import 'package:yardim_agi/features/coordination/presentation/volunteer_leave_controller.dart';
 import 'package:yardim_agi/features/coordination/presentation/nearby_tasks_controller.dart';
+import 'package:yardim_agi/features/coordination/presentation/pickup_qr_controller.dart';
 import 'package:yardim_agi/features/coordination/presentation/request_list_filters.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/request_filters_sheet.dart';
+import 'package:yardim_agi/features/coordination/presentation/widgets/delivery_qr_camera.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/dashboard_request_group.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/quantity_selector.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/volunteer_dashboard_cards.dart';
@@ -160,6 +164,8 @@ class _Api implements HttpClientAdapter {
   FutureOr<Object> Function(RequestOptions)? onClaim;
   final leaveRequests = <(int, Object?)>[];
   FutureOr<Object> Function(RequestOptions)? onLeave;
+  final pickupRequests = <Object?>[];
+  FutureOr<Object> Function(RequestOptions)? onPickup;
 
   @override
   Future<ResponseBody> fetch(
@@ -222,6 +228,17 @@ class _Api implements HttpClientAdapter {
         final response => json(200, response),
       };
     }
+    if (options.path == '/deliveries/scan-pickup') {
+      expectSync(options.method, 'POST');
+      pickupRequests.add(options.data);
+      final callback = onPickup;
+      if (callback == null) throw StateError('Unexpected pickup');
+      return switch (await callback(options)) {
+        DioException error => throw error,
+        (int status, String detail) => json(status, {'detail': detail}),
+        final response => json(200, response),
+      };
+    }
     expectSync(options.method, 'GET');
     if (options.path != '/auth/me') {
       feedCalls.add(options.path);
@@ -277,10 +294,15 @@ void main() {
     WidgetTester tester, {
     bool stored = false,
     bool settle = true,
+    Widget Function(ValueChanged<String>)? qrCamera,
   }) async {
     FlutterSecureStorage.setMockInitialValues(stored ? {_key: api.token} : {});
     final container = ProviderContainer(
-      overrides: [deliveryLocationsProvider.overrideWithValue(locations)],
+      overrides: [
+        deliveryLocationsProvider.overrideWithValue(locations),
+        if (qrCamera != null)
+          deliveryQrCameraProvider.overrideWithValue(qrCamera),
+      ],
     );
     addTearDown(container.dispose);
     container.read(apiClientProvider).httpClientAdapter = api;
@@ -1383,6 +1405,11 @@ void main() {
   }
 
   final personalDetail = find.byType(VolunteerPersonalTaskDetailScreen);
+  final scanPickup = find.widgetWithText(FilledButton, 'Paket QR Kodunu Okut');
+  final showDropoff = find.widgetWithText(
+    FilledButton,
+    'Teslimat QR Kodunu Göster',
+  );
   final leaveAction = find.descendant(
     of: personalDetail,
     matching: find.widgetWithText(OutlinedButton, 'Görevi Bırak'),
@@ -1450,6 +1477,272 @@ void main() {
     await tester.tap(leaveConfirm);
     await tester.pumpAndSettle();
   }
+
+  const pickupFixtureToken = '  synthetic_pickup_qr_token  ';
+  const dropoffFixtureToken = 'synthetic_dropoff_qr_token';
+
+  Future<({ProviderContainer container, void Function(String) scan})>
+  openPickup(WidgetTester tester) async {
+    personalFixture('PREPARING');
+    ValueChanged<String>? cameraScan;
+    final container = await start(
+      tester,
+      stored: true,
+      qrCamera: (onCode) {
+        cameraScan = onCode;
+        return const SizedBox(key: ValueKey('test-qr-camera'));
+      },
+    );
+    await openMyDelivery(tester);
+    await tester.tap(scanPickup);
+    await tester.pumpAndSettle();
+    expect(find.byType(PickupQrScreen), findsOneWidget);
+    return (container: container, scan: (token) => cameraScan!(token));
+  }
+
+  Object successfulPickup(RequestOptions _) {
+    personalFixture('IN_TRANSIT');
+    return {'delivery_id': 724, 'dropoff_token': dropoffFixtureToken};
+  }
+
+  testWidgets(
+    'paket QR yalnız teslimat kimliğiyle ve tek kez gönderilir, Yolda doğrulanınca gösterilir',
+    (tester) async {
+      final pendingPost = Completer<Object>();
+      final pendingStatus = Completer<Object>();
+      api.onPickup = (_) {
+        api.feeds['/tasks/mine'] = pendingStatus.future;
+        return pendingPost.future;
+      };
+      final opened = await openPickup(tester);
+      final callsBeforeScan = api.taskCalls.length;
+      opened.scan(pickupFixtureToken);
+      opened.scan(pickupFixtureToken);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(api.pickupRequests, [
+        {'delivery_id': 724, 'token': pickupFixtureToken},
+      ]);
+      expect(find.byKey(const ValueKey('test-qr-camera')), findsNothing);
+      expect(find.byType(QrImageView), findsNothing);
+      pendingPost.complete({
+        'delivery_id': 724,
+        'dropoff_token': dropoffFixtureToken,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(api.taskCalls.skip(callsBeforeScan), contains('/tasks/mine'));
+      expect(opened.container.read(dropoffQrTokenProvider(724)), isNull);
+      expect(find.byType(QrImageView), findsNothing);
+      pendingStatus.complete([personalDelivery('IN_TRANSIT')]);
+      await tester.pumpAndSettle();
+      expect(find.byType(DropoffQrScreen), findsOneWidget);
+      final qr = tester.widget<QrImageView>(find.byType(QrImageView));
+      expect(qr.semanticsLabel, 'Teslimat doğrulama QR kodu');
+      expect(
+        opened.container.read(dropoffQrTokenProvider(724)),
+        dropoffFixtureToken,
+      );
+      expect(opened.container.read(dropoffQrTokenProvider(24)), isNull);
+      expect(find.text(dropoffFixtureToken), findsNothing);
+      await tester.tap(find.byTooltip('Geri'));
+      await tester.pumpAndSettle();
+      expect(personalDetail, findsOneWidget);
+      expect(scanPickup, findsNothing);
+      expect(leaveAction, findsNothing);
+      await tester.tap(showDropoff);
+      await tester.pumpAndSettle();
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(api.pickupRequests, hasLength(1));
+    },
+  );
+
+  for (final response in <Object>[
+    (409, 'Bu QR başka bir teslimata ait (beklenen=724, okunan=725)'),
+    {'delivery_id': 725, 'dropoff_token': dropoffFixtureToken},
+  ]) {
+    testWidgets(
+      'başka teslimatın QR kodu gösterilmez (${response is Record ? '409' : 'yanıt kimliği'})',
+      (tester) async {
+        api.onPickup = (_) => response;
+        final opened = await openPickup(tester);
+        opened.scan(pickupFixtureToken);
+        await tester.pumpAndSettle();
+        expect(find.text(PickupQrIssue.wrongDelivery.message), findsOneWidget);
+        expect(find.byType(QrImageView), findsNothing);
+        expect(opened.container.read(dropoffQrTokenProvider(724)), isNull);
+        expect(opened.container.read(dropoffQrTokenProvider(725)), isNull);
+        opened.scan(pickupFixtureToken);
+        await tester.pumpAndSettle();
+        expect(api.pickupRequests, hasLength(1));
+      },
+    );
+  }
+
+  testWidgets(
+    'zaman aşımından sonra yalnızca durum okunur ve kayıp QR için yol gösterilir',
+    (tester) async {
+      api.onPickup = (options) {
+        api.feeds['/tasks/mine'] = 503;
+        return DioException(
+          requestOptions: options,
+          type: DioExceptionType.receiveTimeout,
+        );
+      };
+      final opened = await openPickup(tester);
+      opened.scan(pickupFixtureToken);
+      await tester.pumpAndSettle();
+      expect(find.text(PickupQrIssue.timeout.message), findsOneWidget);
+      expect(find.byType(QrImageView), findsNothing);
+      expect(find.text('Yeniden Okut'), findsNothing);
+      final check = find.text('Teslimat Durumunu Kontrol Et');
+      final reads = api.taskCalls.length;
+      personalFixture('IN_TRANSIT');
+      await tester.tap(check);
+      await tester.pumpAndSettle();
+      expect(api.taskCalls.skip(reads), contains('/tasks/mine'));
+      expect(find.text(dropoffQrUnavailable), findsOneWidget);
+      expect(api.pickupRequests, hasLength(1));
+      expect(find.byType(QrImageView), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'sunucu yanıtı geldiğinde Hazırlanıyor durumu QR kodunu henüz açmaz',
+    (tester) async {
+      api.onPickup = (_) => {
+        'delivery_id': 724,
+        'dropoff_token': dropoffFixtureToken,
+      };
+      final opened = await openPickup(tester);
+      opened.scan(pickupFixtureToken);
+      await tester.pumpAndSettle();
+      expect(find.byType(PickupQrScreen), findsOneWidget);
+      expect(opened.container.read(dropoffQrTokenProvider(724)), isNull);
+      expect(find.text('Yeniden Okut'), findsNothing);
+      personalFixture('IN_TRANSIT');
+      await tester.tap(find.text('Teslimat Durumunu Kontrol Et'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(api.pickupRequests, hasLength(1));
+    },
+  );
+
+  testWidgets('oturum süresi biterse tarayıcı kapanır ve QR saklanmaz', (
+    tester,
+  ) async {
+    api.onPickup = (_) => (401, 'Geçersiz oturum');
+    final opened = await openPickup(tester);
+    opened.scan(pickupFixtureToken);
+    await tester.pumpAndSettle();
+    expect(loginButton, findsOneWidget);
+    expect(find.byType(PickupQrScreen), findsNothing);
+    expect(opened.container.read(dropoffQrTokenProvider(724)), isNull);
+    expect(
+      find.text('Oturum süreniz doldu. Lütfen tekrar giriş yapın.'),
+      findsOneWidget,
+    );
+  });
+
+  for (final terminal in ['DELIVERED', 'CANCELLED']) {
+    testWidgets('teslimat $terminal olduğunda QR kodu bellekten silinir', (
+      tester,
+    ) async {
+      api.onPickup = successfulPickup;
+      final opened = await openPickup(tester);
+      opened.scan(pickupFixtureToken);
+      await tester.pumpAndSettle();
+      final container = opened.container;
+      expect(find.byType(QrImageView), findsOneWidget);
+      personalFixture(terminal);
+      await tester.tap(find.byTooltip('Teslimat durumunu yenile'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QrImageView), findsNothing);
+      personalFixture('IN_TRANSIT');
+      await tester.tap(find.byTooltip('Teslimat durumunu yenile'));
+      await tester.pumpAndSettle();
+      expect(container.read(dropoffQrTokenProvider(724)), isNull);
+      expect(find.text(dropoffQrUnavailable), findsOneWidget);
+    });
+  }
+
+  testWidgets('hesap değişince önceki kullanıcının teslimat QR kodu okunamaz', (
+    tester,
+  ) async {
+    api.onPickup = successfulPickup;
+    final opened = await openPickup(tester);
+    opened.scan(pickupFixtureToken);
+    await tester.pumpAndSettle();
+    final container = opened.container;
+    expect(container.read(dropoffQrTokenProvider(724)), dropoffFixtureToken);
+    await container.read(authControllerProvider.notifier).logout();
+    await tester.pumpAndSettle();
+    expect(container.read(dropoffQrTokenProvider(724)), isNull);
+    api = _Api(UniqueKey().toString())..profileName = 'İkinci Gönüllü';
+    container.read(apiClientProvider).httpClientAdapter = api;
+    personalFixture('IN_TRANSIT');
+    await submit(tester);
+    container.read(appRouterProvider).go('/tasks/mine/724/dropoff-qr');
+    await tester.pumpAndSettle();
+    expect(find.text(dropoffQrUnavailable), findsOneWidget);
+    expect(find.byType(QrImageView), findsNothing);
+  });
+
+  testWidgets(
+    'çıkıştan sonra gelen eski paket teslim alma yanıtı QR kodu saklamaz',
+    (tester) async {
+      final pending = Completer<Object>();
+      api.onPickup = (_) => pending.future;
+      final opened = await openPickup(tester);
+      opened.scan(pickupFixtureToken);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(api.pickupRequests, hasLength(1));
+      final container = opened.container;
+      await container.read(authControllerProvider.notifier).logout();
+      await tester.pumpAndSettle();
+      personalFixture('IN_TRANSIT');
+      await submit(tester);
+      pending.complete({
+        'delivery_id': 724,
+        'dropoff_token': dropoffFixtureToken,
+      });
+      await tester.pumpAndSettle();
+      expect(container.read(dropoffQrTokenProvider(724)), isNull);
+      expect(find.byType(DropoffQrScreen), findsNothing);
+    },
+  );
+
+  testWidgets('saha görevlisi QR tarama ve gösterim rotalarına erişemez', (
+    tester,
+  ) async {
+    final container = await start(tester, stored: true);
+    final router = container.read(appRouterProvider);
+    for (final page in ['pickup-qr', 'dropoff-qr']) {
+      router.go('/tasks/mine/724/$page');
+      await tester.pumpAndSettle();
+      expect(find.byType(AttendantHomeScreen), findsOneWidget);
+      expect(find.byType(PickupQrScreen), findsNothing);
+      expect(find.byType(QrImageView), findsNothing);
+    }
+    expect(api.pickupRequests, isEmpty);
+  });
+
+  testWidgets(
+    'geçersiz kısa QR kodu gönderilmez ve kamera yalnız kullanıcı yeniden başlatınca açılır',
+    (tester) async {
+      final opened = await openPickup(tester);
+      opened.scan('abc');
+      await tester.pumpAndSettle();
+      expect(find.text(PickupQrIssue.invalid.message), findsOneWidget);
+      expect(find.byKey(const ValueKey('test-qr-camera')), findsNothing);
+      expect(api.pickupRequests, isEmpty);
+      await tester.tap(find.text('Yeniden Okut'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('test-qr-camera')), findsOneWidget);
+      expect(api.pickupRequests, isEmpty);
+    },
+  );
 
   testWidgets(
     'kişisel görev detayı gerçek merkez, yardım listesi ve ayrı teslimat kimliği gösterir',
@@ -1613,6 +1906,11 @@ void main() {
         expect(find.text(label), findsWidgets);
         expect(find.text(stageMessage), findsOneWidget);
         expect(find.textContaining(finalDate), findsOneWidget);
+        expect(
+          scanPickup,
+          status == 'PREPARING' ? findsOneWidget : findsNothing,
+        );
+        expect(showDropoff, findsNothing);
         expect(
           leaveAction,
           status == 'PREPARING' ? findsOneWidget : findsNothing,

@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../../core/network/api_client.dart';
 import '../../auth/domain/auth_user.dart';
 import 'request_creation.dart';
 import 'request_detail.dart';
@@ -114,5 +115,23 @@ class WorkRepository {
     if (response.data?['ok'] != true) {
       throw const FormatException('Cancellation not confirmed');
     }
+  }
+
+  Future<({int deliveryId, String dropoffToken})> scanVolunteerPickup(
+    int deliveryId,
+    String token,
+    ApiSession session,
+  ) async {
+    final response = await _api.post<Map<String, dynamic>>(
+      '/deliveries/scan-pickup',
+      data: {'delivery_id': deliveryId, 'token': token},
+      options: Options(extra: {expectedApiSession: session}),
+    );
+    final id = response.data?['delivery_id'];
+    final dropoff = response.data?['dropoff_token'];
+    if (id is! int || id < 1 || dropoff is! String || dropoff.trim().isEmpty) {
+      throw const FormatException('Invalid pickup response');
+    }
+    return (deliveryId: id, dropoffToken: dropoff);
   }
 }
