@@ -9,7 +9,7 @@ rezerve ediyor, serbest bırakıyor veya düşüyor.
 """
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import anchor
@@ -179,6 +179,53 @@ async def reissue_qr(
     }
 
 
+@router.post("/deliveries/inspect-token", summary="QR'ı okut, onaylamadan önce ne olduğunu gör")
+async def inspect_token(
+    body: TokenIn,
+    user=Depends(require_role("VOLUNTEER", "ATTENDANT", "ADMIN")),
+    conn=Depends(get_conn),
+):
+    """
+    QR'ın hangi teslimata ait olduğunu TÜKETMEDEN döndürür.
+
+    NEDEN GEREKLİ
+    -------------
+    Teslim yerindeki görevli, gönüllünün ekranındaki QR'ı okutuyor ve
+    elinde yalnızca anlamsız bir metin oluyor. Bu uç nokta olmadan
+    onaylamadan önce "bu hangi teslimat, hangi adrese, hangi malzeme"
+    sorusunun cevabı yok; okuttuğu anda iş bitiyor ve geri dönüşü
+    olmuyor.
+
+    Arayüzde sıra: önce bunu çağır, "Teslimatı onayla: #14, Yıldırım
+    mah., 2 su" ekranını göster, kullanıcı onaylayınca /deliveries/confirm
+    çağır.
+
+    KİM ÇAĞIRABİLİR
+    ---------------
+    Giriş yapmış görevli ve yönetici, bir de o teslimatın gönüllüsü.
+    Gönüllü başkasının token'ını sorgularsa 403 alır.
+
+    Yetki kontrolü tek başına yeterli değil, o yüzden içerik de
+    daraltıldı: afetzedenin ADI VE TELEFONU döndürülmüyor. Görevlinin
+    karar vermek için adres, kalemler ve teslimat numarası yeterli.
+    Token fotoğraflanıp yetkili birine okutulsa bile elde edilecek bilgi
+    sınırlı kalıyor.
+
+    SÜRESİ DOLMUŞ TOKEN HATA DEĞİL
+    ------------------------------
+    `is_usable` ve `problem` alanlarıyla dönüyor, böylece arayüz
+    "bu QR'ın süresi dolmuş, yenisini isteyin" diyebiliyor.
+    Yalnızca hiç var olmayan token 404 verir.
+    """
+    row = await conn.fetchrow("SELECT * FROM fn_inspect_qr_token($1)", body.token)
+
+    # Gönüllü yalnızca KENDİ teslimatının token'ını görebilir.
+    if user["role"] == "VOLUNTEER" and row["volunteer_id"] != user["id"]:
+        raise HTTPException(403, "Bu QR size ait bir teslimata ait değil")
+
+    return dict(row)
+
+
 @router.post("/deliveries/scan-pickup", summary="Merkezden çıkış: PICKUP QR okut")
 async def scan_pickup(body: TokenIn, user=Depends(current_user), conn=Depends(get_conn)):
     """
@@ -226,7 +273,10 @@ async def confirm_delivery(
     GET /admin/chain bunu bildiriyor, POST /admin/chain/anchor-missing
     ile sonradan tamamlanıyor.
     """
-    row = await conn.fetchrow("CALL sp_confirm_delivery($1, $2)", body.token, user["id"])
+    row = await conn.fetchrow(
+        "CALL sp_confirm_delivery($1, $2, $3)",
+        body.token, user["id"], body.delivery_id,
+    )
     delivery_id = row["p_delivery_id"]
     block_hash = row["p_block_hash"]
 
