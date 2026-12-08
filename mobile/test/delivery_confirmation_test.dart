@@ -1,0 +1,500 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:yardim_agi/core/theme/app_theme.dart';
+import 'package:yardim_agi/features/auth/domain/auth_user.dart';
+import 'package:yardim_agi/features/auth/presentation/auth_controller.dart';
+import 'package:yardim_agi/features/coordination/data/delivery_confirmation_repository.dart';
+import 'package:yardim_agi/features/coordination/data/request_detail.dart';
+import 'package:yardim_agi/features/coordination/presentation/delivery_confirmation_controller.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/delivery_confirmation_result_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/delivery_confirmation_scanner_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/request_detail_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/widgets/delivery_qr_camera.dart';
+import 'package:yardim_agi/features/coordination/presentation/work_providers.dart';
+
+const _requestId = 24;
+const _deliveryId = 724;
+const _token = '  synthetic_dropoff_code  ';
+const _receipt = DeliveryConfirmationReceipt(
+  requestId: _requestId,
+  deliveryId: _deliveryId,
+  localBlockNumber: 15,
+  blockHash: 'synthetic-local-hash-000000000000000000000000000000000000000000',
+  ethereumTransactionHash:
+      'synthetic-ethereum-hash-00000000000000000000000000000000000000',
+  anchoring: DeliveryAnchoringStatus.anchored,
+);
+
+RequestDetail _detail({
+  int requestId = _requestId,
+  Object? deliveryId = _deliveryId,
+  String? status = 'IN_TRANSIT',
+  String? deliveryStatus = 'IN_TRANSIT',
+}) => RequestDetail.fromJson({
+  'id': requestId,
+  'delivery_id': deliveryId,
+  'status': status,
+  'delivery_status': deliveryStatus,
+});
+
+class _Auth extends AuthController {
+  _Auth(this.role);
+  final UserRole? role;
+
+  @override
+  AuthState build() => role == null
+      ? const AuthState(AuthStatus.unauthenticated)
+      : AuthState(
+          AuthStatus.authenticated,
+          user: AuthUser(
+            name: 'Test kullanıcısı',
+            email: 'test@example.test',
+            role: role!,
+          ),
+        );
+
+  void signOut() => state = const AuthState(AuthStatus.unauthenticated);
+}
+
+class _Repository implements DeliveryConfirmationRepository {
+  _Repository({this.authorized = true});
+  final bool authorized;
+  final authorizationRequests = <DeliveryConfirmationTarget>[];
+  final confirmations = <(DeliveryConfirmationTarget, String)>[];
+  final reply = Completer<DeliveryConfirmationReceipt>();
+
+  @override
+  Future<bool> canConfirm(DeliveryConfirmationTarget target) async {
+    authorizationRequests.add(target);
+    return authorized;
+  }
+
+  @override
+  Future<DeliveryConfirmationReceipt> confirm({
+    required DeliveryConfirmationTarget target,
+    required String rawToken,
+  }) {
+    confirmations.add((target, rawToken));
+    return reply.future;
+  }
+}
+
+class _CameraPlatform extends MobileScannerPlatform {
+  final frames = StreamController<BarcodeCapture?>.broadcast();
+  final torches = StreamController<TorchState>.broadcast();
+  int starts = 0;
+  int stops = 0;
+  int disposals = 0;
+  Rect? scanWindow;
+  bool denied = false;
+
+  @override
+  Stream<BarcodeCapture?> get barcodesStream => frames.stream;
+  @override
+  Stream<TorchState> get torchStateStream => torches.stream;
+  @override
+  Stream<double> get zoomScaleStateStream => const Stream.empty();
+
+  @override
+  Future<MobileScannerViewAttributes> start(StartOptions options) async {
+    starts++;
+    expect(options.formats, [BarcodeFormat.qrCode]);
+    if (denied) {
+      throw const MobileScannerException(
+        errorCode: MobileScannerErrorCode.permissionDenied,
+      );
+    }
+    return const MobileScannerViewAttributes(
+      cameraDirection: CameraFacing.back,
+      currentTorchMode: TorchState.off,
+      size: Size(400, 400),
+    );
+  }
+
+  @override
+  Future<void> stop() async => stops++;
+  @override
+  Future<void> dispose() async => disposals++;
+  @override
+  Future<void> updateScanWindow(Rect? window) async => scanWindow = window;
+  @override
+  Future<void> toggleTorch() async => torches.add(TorchState.on);
+  @override
+  Widget buildCameraView() => const ColoredBox(color: Colors.black);
+
+  void emit(String text) =>
+      frames.add(BarcodeCapture(barcodes: [Barcode(rawValue: text)]));
+}
+
+void main() {
+  final action = find.widgetWithText(FilledButton, 'Teslimatı Doğrula');
+
+  Future<ProviderContainer> mount(
+    WidgetTester tester, {
+    UserRole? role = UserRole.attendant,
+    RequestDetail? detail,
+    _Repository? repository,
+    Widget? screen,
+    Widget Function(ValueChanged<String>)? camera,
+  }) async {
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(() => _Auth(role)),
+        requestDetailProvider(
+          _requestId,
+        ).overrideWith((_) async => detail ?? _detail()),
+        if (repository != null)
+          deliveryConfirmationRepositoryProvider.overrideWithValue(repository),
+        if (camera != null) deliveryQrCameraProvider.overrideWithValue(camera),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: screen ?? const RequestDetailScreen(requestId: _requestId),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return container;
+  }
+
+  void useCamera(_CameraPlatform platform) {
+    final previous = MobileScannerPlatform.instance;
+    MobileScannerController.resetPlatformSessionOwner();
+    MobileScannerPlatform.instance = platform;
+    addTearDown(() async {
+      MobileScannerController.resetPlatformSessionOwner();
+      MobileScannerPlatform.instance = previous;
+      await platform.frames.close();
+      await platform.torches.close();
+    });
+  }
+
+  test(
+    'hedef yalnız pozitif teslimat kimliği ve iki Yolda durumu ile oluşur',
+    () {
+      final valid = DeliveryConfirmationTarget.fromRequest(_detail())!;
+      expect((valid.requestId, valid.deliveryId), (_requestId, _deliveryId));
+      for (final detail in [
+        _detail(deliveryId: null),
+        _detail(deliveryId: '724'),
+        _detail(deliveryId: 0),
+        _detail(requestId: 0),
+        _detail(status: 'DELIVERED'),
+        _detail(deliveryStatus: 'PREPARING'),
+        _detail(deliveryStatus: null),
+      ]) {
+        expect(DeliveryConfirmationTarget.fromRequest(detail), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'üretim bağlantısı olmadan Yolda teslimat doğrulama eylemi yoktur',
+    (tester) async {
+      await mount(tester);
+      expect(find.text('Yolda'), findsOneWidget);
+      expect(action, findsNothing);
+      expect(find.byType(DeliveryQrCamera), findsNothing);
+    },
+  );
+
+  for (final role in [UserRole.volunteer, UserRole.admin, null]) {
+    testWidgets('yalnız oturumdaki saha görevlisi tarayıcıya erişir ($role)', (
+      tester,
+    ) async {
+      final repository = _Repository();
+      await mount(
+        tester,
+        role: role,
+        repository: repository,
+        screen: DeliveryConfirmationScannerScreen(
+          target: DeliveryConfirmationTarget.fromRequest(_detail())!,
+        ),
+      );
+      expect(
+        find.text('Bu teslimat için QR doğrulaması kullanılamıyor.'),
+        findsOneWidget,
+      );
+      expect(find.byType(DeliveryQrCamera), findsNothing);
+      expect(repository.authorizationRequests, isEmpty);
+      expect(repository.confirmations, isEmpty);
+    });
+  }
+
+  for (final (detail, authorized) in [
+    (_detail(), false),
+    (_detail(deliveryId: null), true),
+    (_detail(deliveryStatus: 'PREPARING'), true),
+    (_detail(requestId: 25), true),
+  ]) {
+    testWidgets(
+      'eylem yetki, geçerli kimlik ve Yolda durumu gerektirir (${detail.id}, ${detail.deliveryId}, ${detail.deliveryStatus}, $authorized)',
+      (tester) async {
+        final repository = _Repository(authorized: authorized);
+        await mount(tester, repository: repository, detail: detail);
+        expect(action, findsNothing);
+        expect(repository.confirmations, isEmpty);
+        if (authorized) expect(repository.authorizationRequests, isEmpty);
+      },
+    );
+  }
+
+  testWidgets('açık tarayıcı başka bir teslimatı doğrulamaya geçmez', (
+    tester,
+  ) async {
+    final replaced = DeliveryConfirmationTarget.fromRequest(
+      _detail(deliveryId: 725),
+    )!;
+    final repository = _Repository();
+    final container = await mount(
+      tester,
+      repository: repository,
+      screen: DeliveryConfirmationScannerScreen(target: replaced),
+    );
+    final current = container
+        .read(deliveryConfirmationTargetProvider(_requestId))
+        .requireValue;
+    expect(current?.deliveryId, _deliveryId);
+    expect(find.byType(DeliveryQrCamera), findsNothing);
+    await container
+        .read(deliveryConfirmationProvider(_requestId).notifier)
+        .scan(replaced, _token);
+    expect(repository.confirmations, isEmpty);
+  });
+
+  testWidgets(
+    'ortak kamera izin, fener, arka plan ve çift tarama akışlarını korur',
+    (tester) async {
+      final platform = _CameraPlatform()..denied = true;
+      useCamera(platform);
+      final repository = _Repository();
+      await mount(tester, repository: repository);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.byType(DeliveryConfirmationScannerScreen), findsOneWidget);
+      expect(
+        tester.widget<AppBar>(find.byType(AppBar)).backgroundColor,
+        Colors.white,
+      );
+      expect(find.text('Kamera izni gerekli'), findsOneWidget);
+      expect(find.text('Ayarları Aç'), findsOneWidget);
+      platform.denied = false;
+      await tester.tap(find.text('Tekrar Dene'));
+      await tester.pumpAndSettle();
+      expect(platform.scanWindow, isNotNull);
+      expect(platform.starts, 2);
+      final torch = find.text('El Fenerini Aç');
+      await Scrollable.ensureVisible(tester.element(torch), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(torch.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('El Fenerini Kapat'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+      expect(platform.stops, 1);
+      platform.emit(_token);
+      await tester.pump();
+      expect(repository.confirmations, isEmpty);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(platform.starts, 3);
+
+      platform.emit(_token);
+      platform.emit(_token);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(repository.confirmations, hasLength(1));
+      final (target, raw) = repository.confirmations.single;
+      expect(
+        (target.requestId, target.deliveryId, raw),
+        (_requestId, _deliveryId, _token),
+      );
+      expect(find.byType(DeliveryQrCamera), findsNothing);
+      expect(platform.disposals, 1);
+      expect(find.text('Teslimat doğrulanıyor…'), findsOneWidget);
+      repository.reply.complete(_receipt);
+      await tester.pumpAndSettle();
+      expect(find.text('Teslimat doğrulandı.'), findsOneWidget);
+      expect(find.text('#724'), findsOneWidget);
+      await tester.tap(find.byTooltip('Geri'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RequestDetailScreen), findsOneWidget);
+    },
+  );
+
+  for (final wrongResponse in [true, false]) {
+    testWidgets(
+      'hatalı veya belirsiz sonuç tekrar gönderilmez ($wrongResponse)',
+      (tester) async {
+        ValueChanged<String>? scan;
+        final repository = _Repository();
+        await mount(
+          tester,
+          repository: repository,
+          camera: (callback) {
+            scan = callback;
+            return const SizedBox();
+          },
+        );
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        scan!('abc');
+        await tester.pumpAndSettle();
+        expect(
+          find.text(DeliveryConfirmationIssue.invalidCode.message),
+          findsOneWidget,
+        );
+        expect(repository.confirmations, isEmpty);
+        await tester.tap(find.text('Yeniden Okut'));
+        await tester.pumpAndSettle();
+        scan!(_token);
+        if (wrongResponse) {
+          repository.reply.complete(
+            const DeliveryConfirmationReceipt(
+              requestId: _requestId,
+              deliveryId: 725,
+            ),
+          );
+        } else {
+          repository.reply.completeError(TimeoutException('internal details'));
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('Teslimat doğrulanamadı.'), findsOneWidget);
+        final issue = wrongResponse
+            ? DeliveryConfirmationIssue.wrongDelivery
+            : DeliveryConfirmationIssue.unverified;
+        expect(find.text(issue.message), findsOneWidget);
+        expect(find.text('Yeniden Okut'), findsNothing);
+        expect(find.text('Teslimat doğrulandı.'), findsNothing);
+        scan!(_token);
+        await tester.pumpAndSettle();
+        expect(repository.confirmations, hasLength(1));
+      },
+    );
+  }
+
+  testWidgets('çıkıştan sonra eski onay sonucu gösterilmez', (tester) async {
+    ValueChanged<String>? scan;
+    final repository = _Repository();
+    final container = await mount(
+      tester,
+      repository: repository,
+      camera: (callback) {
+        scan = callback;
+        return const SizedBox();
+      },
+    );
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    scan!(_token);
+    await tester.pump();
+    expect(repository.confirmations, hasLength(1));
+    (container.read(authControllerProvider.notifier) as _Auth).signOut();
+    repository.reply.complete(_receipt);
+    await tester.pumpAndSettle();
+    expect(find.text('Teslimat doğrulandı.'), findsNothing);
+    expect(
+      find.text('Bu teslimat için QR doğrulaması kullanılamıyor.'),
+      findsOneWidget,
+    );
+  });
+
+  for (final (anchoring, label) in [
+    (DeliveryAnchoringStatus.anchored, 'Ethereum çapası kaydedildi.'),
+    (
+      DeliveryAnchoringStatus.failed,
+      'Ethereum çapası kaydedilemedi. Teslimat kaydı geçerlidir.',
+    ),
+    (DeliveryAnchoringStatus.disabled, 'Ethereum çapalama etkin değil.'),
+    (
+      DeliveryAnchoringStatus.unavailable,
+      'Ethereum çapalama bilgisi bulunamadı.',
+    ),
+  ]) {
+    testWidgets(
+      '$anchoring durumu fiziksel teslimat onayından ayrı gösterilir',
+      (tester) async {
+        await mount(
+          tester,
+          screen: DeliveryConfirmationResultScreen(
+            receipt: DeliveryConfirmationReceipt(
+              requestId: _requestId,
+              deliveryId: _deliveryId,
+              anchoring: anchoring,
+            ),
+            onBack: () {},
+          ),
+        );
+        expect(find.text('Teslimat doğrulandı.'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text(label), 200);
+        expect(find.text(label), findsOneWidget);
+        expect(find.byIcon(Icons.copy_rounded), findsNothing);
+        expect(find.text('Belirtilmedi'), findsAtLeastNWidgets(1));
+      },
+    );
+  }
+
+  testWidgets('sonuç yoksa onay gösterilmez', (tester) async {
+    await mount(
+      tester,
+      screen: DeliveryConfirmationResultScreen(receipt: null, onBack: () {}),
+    );
+    expect(find.text('Teslimat sonucu bulunamadı.'), findsOneWidget);
+    expect(find.text('Teslimat doğrulandı.'), findsNothing);
+  });
+
+  testWidgets(
+    '320 dp ve büyük metinde her karma ayrı ayrı panoya kopyalanabilir',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 680);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final clipboard = <Object?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard.add((call.arguments as Map)['text']);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await mount(
+        tester,
+        screen: DeliveryConfirmationResultScreen(
+          receipt: _receipt,
+          onBack: () {},
+        ),
+      );
+      expect(find.text('#24'), findsOneWidget);
+      expect(find.text('#724'), findsOneWidget);
+      expect(find.text('15'), findsOneWidget);
+      for (final label in [
+        'Blok karmasını kopyala',
+        'Ethereum işlem karmasını kopyala',
+      ]) {
+        final button = find.byTooltip(label);
+        await tester.scrollUntilVisible(button, 100);
+        await Scrollable.ensureVisible(tester.element(button), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(button.hitTestable());
+        await tester.pumpAndSettle();
+      }
+      expect(clipboard, [_receipt.blockHash, _receipt.ethereumTransactionHash]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

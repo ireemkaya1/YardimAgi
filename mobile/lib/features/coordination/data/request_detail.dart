@@ -42,6 +42,7 @@ class RequestDetail {
       matchedCenterName = _text(json['matched_center_name']),
       matchedDistanceKm = json['matched_distance_km'] as num?,
       volunteerName = _text(json['volunteer_name']),
+      deliveryId = _positiveId(json['delivery_id']),
       deliveryStatus = RequestStatus.fromCode(
         json['delivery_status'] as String?,
       ),
@@ -63,8 +64,12 @@ class RequestDetail {
   final String? matchedCenterName;
   final num? matchedDistanceKm;
   final String? volunteerName;
+  final int? deliveryId;
   final RequestStatus? deliveryStatus;
   final String? cancelReason;
+
+  static int? _positiveId(Object? value) =>
+      value is int && value > 0 ? value : null;
 
   static String? _text(Object? value) {
     final text = (value as String?)?.trim();

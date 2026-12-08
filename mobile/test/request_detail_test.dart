@@ -31,6 +31,7 @@ void main() {
       'matched_center_name': 'Yardım Merkezi',
       'matched_distance_km': 1.25,
       'volunteer_name': 'Örnek Gönüllü',
+      'delivery_id': 70,
       'delivery_status': 'IN_TRANSIT',
       'cancel_reason': 'İptal nedeni',
     });
@@ -53,6 +54,7 @@ void main() {
     expect(detail.matchedCenterName, 'Yardım Merkezi');
     expect(detail.matchedDistanceKm, 1.25);
     expect(detail.volunteerName, 'Örnek Gönüllü');
+    expect(detail.deliveryId, 70);
     expect(detail.deliveryStatus, RequestStatus.inTransit);
     expect(detail.cancelReason, 'İptal nedeni');
   });
@@ -79,7 +81,16 @@ void main() {
     expect(detail.createdAt, isNull);
     expect(detail.matchedCenterName, isNull);
     expect(detail.volunteerName, isNull);
+    expect(detail.deliveryId, isNull);
     expect(detail.deliveryStatus, isNull);
+  });
+
+  test('geçersiz teslimat kimliği talep kimliğiyle değiştirilmez', () {
+    for (final id in [null, -1, 0, '70', 70.5]) {
+      final detail = RequestDetail.fromJson({'id': 24, 'delivery_id': id});
+      expect(detail.deliveryId, isNull);
+      expect(detail.id, 24);
+    }
   });
 
   test('talep kimliği okunurken gönüllü görev kayıtları ayrıştırılabilir', () {
