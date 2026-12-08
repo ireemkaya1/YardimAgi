@@ -22,6 +22,10 @@ class DeliveryConfirmationResultScreen extends StatelessWidget {
     return DeliveryQrPage(
       title: 'Teslimat Sonucu',
       onBack: onBack,
+      bottomAction: FilledButton(
+        onPressed: onBack,
+        child: const Text('Talep Detayına Dön'),
+      ),
       children: [
         if (data == null)
           const AppStatePanel(
@@ -31,78 +35,153 @@ class DeliveryConfirmationResultScreen extends StatelessWidget {
                 'Talep detayına dönerek teslimat durumunu kontrol edin.',
           )
         else ...[
-          const AppNotice(
-            'Teslimat doğrulandı.',
-            icon: Icons.check_circle_outline_rounded,
-            tone: AppStatusTone.positive,
-          ),
+          const _DeliverySuccess(),
           _ResultSection(
-            title: 'Teslimat Bilgileri',
+            title: 'Teslimat Özeti',
             children: [
-              _ResultField('Talep numarası', '#${data.requestId}'),
-              _ResultField('Teslimat numarası', '#${data.deliveryId}'),
-              _ResultField(
-                'Yerel blok numarası',
-                data.localBlockNumber?.toString(),
-              ),
-              _ResultField(
-                'Blok karması',
-                data.blockHash,
-                copyLabel: 'Blok karmasını kopyala',
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _ResultField('Talep numarası', '#${data.requestId}'),
+                  ),
+                  const SizedBox(width: AppSpace.md),
+                  Expanded(
+                    child: _ResultField(
+                      'Teslimat numarası',
+                      '#${data.deliveryId}',
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-          _ResultSection(
-            title: 'Ethereum Çapalama',
-            children: [
-              _AnchoringNotice(data.anchoring),
-              _ResultField(
-                'Ethereum işlem karması',
-                data.ethereumTransactionHash,
-                copyLabel: 'Ethereum işlem karmasını kopyala',
-              ),
-            ],
-          ),
+          _BlockchainRecord(data),
         ],
-        OutlinedButton(
-          onPressed: onBack,
-          child: const Text('Talep Detayına Dön'),
-        ),
       ],
     );
   }
 }
 
-class _AnchoringNotice extends StatelessWidget {
-  const _AnchoringNotice(this.status);
-
-  final DeliveryAnchoringStatus status;
+class _DeliverySuccess extends StatelessWidget {
+  const _DeliverySuccess();
 
   @override
   Widget build(BuildContext context) {
-    final (message, icon, tone) = switch (status) {
+    final type = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpace.sm),
+      child: Column(
+        spacing: AppSpace.sm,
+        children: [
+          const CircleAvatar(
+            radius: 38,
+            backgroundColor: AppPalette.emerald,
+            foregroundColor: Colors.white,
+            child: Icon(Icons.check_rounded, size: 44),
+          ),
+          const SizedBox(height: AppSpace.xs),
+          Semantics(
+            header: true,
+            child: Text(
+              'Teslimat Tamamlandı',
+              style: type.headlineSmall,
+              textAlign: TextAlign.center,
+            ),
+          ),
+          Text(
+            'Yardım paketi başarıyla doğrulandı.',
+            style: type.bodyMedium?.copyWith(color: AppPalette.muted),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BlockchainRecord extends StatelessWidget {
+  const _BlockchainRecord(this.receipt);
+
+  final DeliveryConfirmationReceipt receipt;
+  static const _blockHashLabel = 'Blok Hash Değeri';
+  static const _transactionHashLabel = 'Ethereum İşlem Kimliği (Tx Hash)';
+
+  @override
+  Widget build(BuildContext context) {
+    final txHash = receipt.ethereumTransactionHash;
+    final status =
+        receipt.anchoring == DeliveryAnchoringStatus.anchored &&
+            (txHash == null || txHash.trim().isEmpty)
+        ? DeliveryAnchoringStatus.unavailable
+        : receipt.anchoring;
+    final (label, message, icon, tone) = switch (status) {
       DeliveryAnchoringStatus.anchored => (
+        'Kaydedildi',
         'Ethereum çapası kaydedildi.',
         Icons.link_rounded,
         AppStatusTone.positive,
       ),
       DeliveryAnchoringStatus.failed => (
-        'Ethereum çapası kaydedilemedi. Teslimat kaydı geçerlidir.',
+        'Başarısız',
+        'Ethereum çapası kaydedilemedi. Yerel teslimat kaydı korunuyor.',
         Icons.info_outline_rounded,
         AppStatusTone.warning,
       ),
       DeliveryAnchoringStatus.disabled => (
+        'Kapalı',
         'Ethereum çapalama etkin değil.',
         Icons.info_outline_rounded,
         AppStatusTone.neutral,
       ),
       DeliveryAnchoringStatus.unavailable => (
+        'Bilgi yok',
         'Ethereum çapalama bilgisi bulunamadı.',
         Icons.info_outline_rounded,
         AppStatusTone.neutral,
       ),
     };
-    return AppNotice(message, icon: icon, tone: tone);
+    return _ResultSection(
+      title: 'Blockchain Kaydı',
+      children: [
+        AppNotice(message, icon: icon, tone: tone),
+        _ResultField(
+          _blockHashLabel,
+          receipt.blockHash,
+          shorten: true,
+          copyLabel: 'Blok hash değerini kopyala',
+        ),
+        _ResultField(
+          _transactionHashLabel,
+          txHash,
+          shorten: true,
+          copyLabel: 'Ethereum işlem kimliğini kopyala',
+        ),
+        const Divider(height: 1),
+        ExpansionTile(
+          key: const PageStorageKey('delivery-technical-details'),
+          tilePadding: EdgeInsets.zero,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          title: const Text('Teknik detayları görüntüle'),
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppSpace.md,
+              children: [
+                _ResultField(_blockHashLabel, receipt.blockHash),
+                _ResultField(
+                  'Yerel blok numarası',
+                  receipt.localBlockNumber?.toString(),
+                ),
+                _ResultField(_transactionHashLabel, txHash),
+                _ResultField('Çapalama durumu', label),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }
 
@@ -132,11 +211,17 @@ class _ResultSection extends StatelessWidget {
 }
 
 class _ResultField extends StatelessWidget {
-  const _ResultField(this.label, this.value, {this.copyLabel});
+  const _ResultField(
+    this.label,
+    this.value, {
+    this.copyLabel,
+    this.shorten = false,
+  });
 
   final String label;
   final String? value;
   final String? copyLabel;
+  final bool shorten;
 
   Future<void> _copy(BuildContext context, String text) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -162,6 +247,13 @@ class _ResultField extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = value;
     final available = text != null && text.trim().isNotEmpty;
+    final display = switch (text) {
+      _ when !available => 'Belirtilmedi',
+      final hash? when shorten && hash.length > 19 =>
+        '${hash.substring(0, 10)}…${hash.substring(hash.length - 8)}',
+      final present? => present,
+      _ => 'Belirtilmedi',
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -173,7 +265,7 @@ class _ResultField extends StatelessWidget {
         ),
         Row(
           children: [
-            Expanded(child: Text(available ? text : 'Belirtilmedi')),
+            Expanded(child: Text(display)),
             if (copyLabel != null && available)
               IconButton(
                 tooltip: copyLabel,

@@ -11,12 +11,14 @@ class DeliveryQrPage extends StatelessWidget {
     required this.onBack,
     required this.children,
     this.onRefresh,
+    this.bottomAction,
   });
 
   final String title;
   final VoidCallback? onBack;
   final List<Widget> children;
   final VoidCallback? onRefresh;
+  final Widget? bottomAction;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -45,6 +47,7 @@ class DeliveryQrPage extends StatelessWidget {
     ),
     body: SafeArea(
       top: false,
+      bottom: bottomAction == null,
       child: AppContent(
         maxWidth: 480,
         child: ListView.separated(
@@ -55,5 +58,26 @@ class DeliveryQrPage extends StatelessWidget {
         ),
       ),
     ),
+    bottomNavigationBar: bottomAction == null
+        ? null
+        : ColoredBox(
+            color: AppPalette.surface,
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(
+                AppSpace.lg,
+                AppSpace.sm,
+                AppSpace.lg,
+                AppSpace.lg,
+              ),
+              child: Center(
+                heightFactor: 1,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: SizedBox(width: double.infinity, child: bottomAction),
+                ),
+              ),
+            ),
+          ),
   );
 }
