@@ -136,7 +136,7 @@ class _DeliveryQrCameraState extends State<DeliveryQrCamera>
               ? Icons.no_photography_outlined
               : Icons.videocam_off_outlined,
           description: denied
-              ? 'Paket kodunu okutmak için YardımAğı’nın kamera iznini açın.'
+              ? 'QR kodunu okutmak için YardımAğı’nın kamera iznini açın.'
               : 'Cihazın kamerasını kontrol edip tekrar deneyin.',
           action: Wrap(
             alignment: WrapAlignment.center,

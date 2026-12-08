@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -10,6 +9,7 @@ import '../../data/work_repository.dart';
 import '../pickup_qr_controller.dart';
 import '../volunteer_leave_controller.dart';
 import '../widgets/delivery_qr_camera.dart';
+import '../widgets/delivery_qr_page.dart';
 import '../work_providers.dart';
 
 final _active = volunteerTasksProvider(VolunteerTaskFeed.active);
@@ -60,7 +60,7 @@ class PickupQrScreen extends ConsumerWidget {
     );
     return PopScope(
       canPop: !busy,
-      child: _DeliveryQrPage(
+      child: DeliveryQrPage(
         title: 'Paket QR Kodu',
         onBack: busy ? null : onBack,
         children: [
@@ -150,7 +150,7 @@ class DropoffQrScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final active = ref.watch(_active);
     final token = ref.watch(dropoffQrTokenProvider(deliveryId));
-    return _DeliveryQrPage(
+    return DeliveryQrPage(
       title: 'Teslimat QR Kodu',
       onBack: onBack,
       onRefresh: active.isLoading ? null : () => ref.invalidate(_active),
@@ -206,56 +206,3 @@ Widget _statusError(VoidCallback retry) => AppStatePanel(
   icon: Icons.cloud_off_outlined,
   action: OutlinedButton(onPressed: retry, child: const Text('Tekrar Dene')),
 );
-
-class _DeliveryQrPage extends StatelessWidget {
-  const _DeliveryQrPage({
-    required this.title,
-    required this.onBack,
-    required this.children,
-    this.onRefresh,
-  });
-
-  final String title;
-  final VoidCallback? onBack;
-  final List<Widget> children;
-  final VoidCallback? onRefresh;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: AppPalette.canvas,
-    appBar: AppBar(
-      backgroundColor: Colors.white,
-      foregroundColor: AppPalette.emerald,
-      titleTextStyle: Theme.of(
-        context,
-      ).textTheme.titleLarge?.copyWith(color: AppPalette.emerald),
-      systemOverlayStyle: SystemUiOverlayStyle.dark,
-      leading: IconButton(
-        onPressed: onBack,
-        tooltip: 'Geri',
-        icon: const BackButtonIcon(),
-      ),
-      title: Text(title),
-      actions: [
-        if (onRefresh != null)
-          IconButton(
-            onPressed: onRefresh,
-            tooltip: 'Teslimat durumunu yenile',
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-      ],
-    ),
-    body: SafeArea(
-      top: false,
-      child: AppContent(
-        maxWidth: 480,
-        child: ListView.separated(
-          padding: const EdgeInsets.all(AppSpace.lg),
-          itemCount: children.length,
-          separatorBuilder: (_, _) => const SizedBox(height: AppSpace.lg),
-          itemBuilder: (_, index) => children[index],
-        ),
-      ),
-    ),
-  );
-}

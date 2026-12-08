@@ -9,8 +9,10 @@ import '../../../../core/widgets/app_surfaces.dart';
 import '../../data/delivery_address.dart';
 import '../../data/request_detail.dart';
 import '../../data/work_item.dart';
+import '../delivery_confirmation_controller.dart';
 import '../widgets/work_status.dart';
 import '../work_providers.dart';
+import 'delivery_confirmation_scanner_screen.dart';
 import 'delivery_map_screen.dart';
 
 class RequestDetailScreen extends ConsumerWidget {
@@ -22,6 +24,8 @@ class RequestDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final provider = requestDetailProvider(requestId);
     final result = ref.watch(provider);
+    final confirmationProvider = deliveryConfirmationTargetProvider(requestId);
+    final access = ref.watch(confirmationProvider);
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
@@ -54,7 +58,29 @@ class RequestDetailScreen extends ConsumerWidget {
               ),
               data: (detail) => detail == null
                   ? const _DetailList(children: [_accessDenied])
-                  : _RequestDetails(detail: detail),
+                  : _RequestDetails(
+                      detail: detail,
+                      onConfirm:
+                          !access.isLoading && access.asData?.value != null
+                          ? () {
+                              final current = ref.read(confirmationProvider);
+                              final target = current.asData?.value;
+                              if (current.isLoading ||
+                                  target == null ||
+                                  ModalRoute.of(context)?.isCurrent != true) {
+                                return;
+                              }
+                              Navigator.of(context).push<void>(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      DeliveryConfirmationScannerScreen(
+                                        target: target,
+                                      ),
+                                ),
+                              );
+                            }
+                          : null,
+                    ),
             ),
           ),
         ),
@@ -115,9 +141,10 @@ class _DetailList extends StatelessWidget {
 }
 
 class _RequestDetails extends StatelessWidget {
-  const _RequestDetails({required this.detail});
+  const _RequestDetails({required this.detail, this.onConfirm});
 
   final RequestDetail detail;
+  final VoidCallback? onConfirm;
   static const _unspecified = 'Belirtilmedi';
 
   @override
@@ -173,6 +200,12 @@ class _RequestDetails extends StatelessWidget {
             ),
           ],
         ),
+        if (onConfirm != null)
+          FilledButton.icon(
+            onPressed: onConfirm,
+            icon: const Icon(Icons.qr_code_scanner_rounded),
+            label: const Text('Teslimatı Doğrula'),
+          ),
         _DetailCard(
           title: 'İhtiyaçlar',
           children: [
