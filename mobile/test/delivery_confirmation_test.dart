@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:yardim_agi/core/theme/app_theme.dart';
+import 'package:yardim_agi/core/widgets/app_surfaces.dart';
 import 'package:yardim_agi/features/auth/domain/auth_user.dart';
 import 'package:yardim_agi/features/auth/presentation/auth_controller.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_confirmation_repository.dart';
@@ -324,11 +325,13 @@ void main() {
       expect(find.text('Teslimat doğrulanıyor…'), findsOneWidget);
       repository.reply.complete(_receipt);
       await tester.pumpAndSettle();
-      expect(find.text('Teslimat doğrulandı.'), findsOneWidget);
+      expect(find.text('Teslimat Tamamlandı'), findsOneWidget);
+      expect(find.text('Yardım paketi başarıyla doğrulandı.'), findsOneWidget);
       expect(find.text('#724'), findsOneWidget);
-      await tester.tap(find.byTooltip('Geri'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Talep Detayına Dön'));
       await tester.pumpAndSettle();
       expect(find.byType(RequestDetailScreen), findsOneWidget);
+      expect(find.text('Talep #24'), findsOneWidget);
     },
   );
 
@@ -375,7 +378,7 @@ void main() {
             : DeliveryConfirmationIssue.unverified;
         expect(find.text(issue.message), findsOneWidget);
         expect(find.text('Yeniden Okut'), findsNothing);
-        expect(find.text('Teslimat doğrulandı.'), findsNothing);
+        expect(find.text('Teslimat Tamamlandı'), findsNothing);
         scan!(_token);
         await tester.pumpAndSettle();
         expect(repository.confirmations, hasLength(1));
@@ -402,27 +405,47 @@ void main() {
     (container.read(authControllerProvider.notifier) as _Auth).signOut();
     repository.reply.complete(_receipt);
     await tester.pumpAndSettle();
-    expect(find.text('Teslimat doğrulandı.'), findsNothing);
+    expect(find.text('Teslimat Tamamlandı'), findsNothing);
     expect(
       find.text('Bu teslimat için QR doğrulaması kullanılamıyor.'),
       findsOneWidget,
     );
   });
 
-  for (final (anchoring, label) in [
-    (DeliveryAnchoringStatus.anchored, 'Ethereum çapası kaydedildi.'),
+  for (final (anchoring, hasTxHash, label, tone) in [
+    (
+      DeliveryAnchoringStatus.anchored,
+      true,
+      'Ethereum çapası kaydedildi.',
+      AppStatusTone.positive,
+    ),
     (
       DeliveryAnchoringStatus.failed,
-      'Ethereum çapası kaydedilemedi. Teslimat kaydı geçerlidir.',
+      false,
+      'Ethereum çapası kaydedilemedi. Yerel teslimat kaydı korunuyor.',
+      AppStatusTone.warning,
     ),
-    (DeliveryAnchoringStatus.disabled, 'Ethereum çapalama etkin değil.'),
+    (
+      DeliveryAnchoringStatus.disabled,
+      false,
+      'Ethereum çapalama etkin değil.',
+      AppStatusTone.neutral,
+    ),
     (
       DeliveryAnchoringStatus.unavailable,
+      false,
       'Ethereum çapalama bilgisi bulunamadı.',
+      AppStatusTone.neutral,
+    ),
+    (
+      DeliveryAnchoringStatus.anchored,
+      false,
+      'Ethereum çapalama bilgisi bulunamadı.',
+      AppStatusTone.neutral,
     ),
   ]) {
     testWidgets(
-      '$anchoring durumu fiziksel teslimat onayından ayrı gösterilir',
+      '$anchoring durumu (işlem kimliği: $hasTxHash) fiziksel teslimat onayından ayrı gösterilir',
       (tester) async {
         await mount(
           tester,
@@ -431,14 +454,22 @@ void main() {
               requestId: _requestId,
               deliveryId: _deliveryId,
               anchoring: anchoring,
+              ethereumTransactionHash: hasTxHash
+                  ? _receipt.ethereumTransactionHash
+                  : null,
             ),
             onBack: () {},
           ),
         );
-        expect(find.text('Teslimat doğrulandı.'), findsOneWidget);
+        expect(find.text('Teslimat Tamamlandı'), findsOneWidget);
         await tester.scrollUntilVisible(find.text(label), 200);
-        expect(find.text(label), findsOneWidget);
-        expect(find.byIcon(Icons.copy_rounded), findsNothing);
+        final notice = find.widgetWithText(AppNotice, label);
+        expect(notice, findsOneWidget);
+        expect(tester.widget<AppNotice>(notice).tone, tone);
+        expect(
+          find.byIcon(Icons.copy_rounded),
+          hasTxHash ? findsOneWidget : findsNothing,
+        );
         expect(find.text('Belirtilmedi'), findsAtLeastNWidgets(1));
       },
     );
@@ -450,11 +481,11 @@ void main() {
       screen: DeliveryConfirmationResultScreen(receipt: null, onBack: () {}),
     );
     expect(find.text('Teslimat sonucu bulunamadı.'), findsOneWidget);
-    expect(find.text('Teslimat doğrulandı.'), findsNothing);
+    expect(find.text('Teslimat Tamamlandı'), findsNothing);
   });
 
   testWidgets(
-    '320 dp ve büyük metinde her karma ayrı ayrı panoya kopyalanabilir',
+    '320 dp ve büyük metinde kısa hash görünür, tam değer açılır ve kopyalanır',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 680);
@@ -481,10 +512,15 @@ void main() {
       );
       expect(find.text('#24'), findsOneWidget);
       expect(find.text('#724'), findsOneWidget);
-      expect(find.text('15'), findsOneWidget);
+      expect(find.text('Teslimat Özeti'), findsOneWidget);
+      expect(find.text('15'), findsNothing);
+      expect(find.text(_receipt.blockHash!), findsNothing);
+      expect(find.text(_receipt.ethereumTransactionHash!), findsNothing);
+      final back = find.widgetWithText(FilledButton, 'Talep Detayına Dön');
+      final buttonBounds = tester.getRect(back);
       for (final label in [
-        'Blok karmasını kopyala',
-        'Ethereum işlem karmasını kopyala',
+        'Blok hash değerini kopyala',
+        'Ethereum işlem kimliğini kopyala',
       ]) {
         final button = find.byTooltip(label);
         await tester.scrollUntilVisible(button, 100);
@@ -493,7 +529,20 @@ void main() {
         await tester.tap(button.hitTestable());
         await tester.pumpAndSettle();
       }
+      expect(find.text('synthetic-…00000000'), findsNWidgets(2));
+      final expansion = find.text('Teknik detayları görüntüle');
+      await tester.scrollUntilVisible(expansion, 100);
+      await Scrollable.ensureVisible(tester.element(expansion), alignment: .4);
+      await tester.pumpAndSettle();
+      await tester.tap(expansion.hitTestable());
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Çapalama durumu'), 100);
+      expect(find.text(_receipt.blockHash!), findsOneWidget);
+      expect(find.text(_receipt.ethereumTransactionHash!), findsOneWidget);
+      expect(find.text('15'), findsOneWidget);
+      expect(find.text('Kaydedildi'), findsOneWidget);
       expect(clipboard, [_receipt.blockHash, _receipt.ethereumTransactionHash]);
+      expect(tester.getRect(back), buttonBounds);
       expect(tester.takeException(), isNull);
     },
   );
