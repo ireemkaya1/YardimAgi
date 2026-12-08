@@ -9,6 +9,7 @@ import '../../../../core/widgets/app_surfaces.dart';
 import '../../data/volunteer_task.dart';
 import '../../data/work_repository.dart';
 import '../nearby_tasks_controller.dart';
+import '../pickup_qr_controller.dart';
 import '../volunteer_leave_controller.dart';
 import '../widgets/volunteer_personal_task_details.dart';
 import '../widgets/volunteer_task_details.dart';
@@ -20,11 +21,15 @@ class VolunteerPersonalTaskDetailScreen extends ConsumerStatefulWidget {
     required this.deliveryId,
     required this.onBack,
     required this.onLeft,
+    required this.onPickup,
+    required this.onDropoff,
   });
 
   final int deliveryId;
   final VoidCallback onBack;
   final VoidCallback onLeft;
+  final VoidCallback onPickup;
+  final VoidCallback onDropoff;
 
   @override
   ConsumerState<VolunteerPersonalTaskDetailScreen> createState() =>
@@ -37,6 +42,22 @@ class _VolunteerPersonalTaskDetailScreenState
   final _historyProvider = volunteerTasksProvider(VolunteerTaskFeed.history);
   var _checkingOnOpen = true;
   var _confirming = false;
+  var _openingQr = false;
+
+  void _openQr(VoidCallback open) {
+    if (_openingQr ||
+        _confirming ||
+        ref.read(volunteerLeaveProvider).busy ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _openingQr = true;
+    try {
+      open();
+    } finally {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openingQr = false);
+    }
+  }
 
   @override
   void initState() {
@@ -72,7 +93,12 @@ class _VolunteerPersonalTaskDetailScreenState
   }
 
   Future<void> _confirmLeave() async {
-    if (_confirming || ref.read(volunteerLeaveProvider).busy) return;
+    if (_confirming ||
+        _openingQr ||
+        ref.read(volunteerLeaveProvider).busy ||
+        ref.read(pickupQrProvider).busy) {
+      return;
+    }
     setState(() => _confirming = true);
     final reason = await showDialog<String>(
       context: context,
@@ -117,12 +143,22 @@ class _VolunteerPersonalTaskDetailScreenState
     final history = useHistory ? ref.watch(_historyProvider) : null;
     final task = activeTask ?? _findDelivery(history?.value);
     final leave = ref.watch(volunteerLeaveProvider);
+    final qr = ref.watch(pickupQrProvider);
+    final checkPickup =
+        qr.deliveryId == widget.deliveryId && qr.needsStatusCheck;
+    final fresh = !_checkingOnOpen && !active.isLoading && !active.hasError;
+    final canScan =
+        fresh && activeTask?.status == VolunteerDeliveryStatus.preparing;
+    final inTransit =
+        fresh && activeTask?.status == VolunteerDeliveryStatus.inTransit;
+    final hasDropoff =
+        ref.watch(dropoffQrTokenProvider(widget.deliveryId)) != null;
     final issue = leave.deliveryId == widget.deliveryId ? leave.issue : null;
     final canLeave =
-        !_checkingOnOpen &&
-        !active.isLoading &&
-        !active.hasError &&
+        fresh &&
         activeTask?.status?.canVolunteerLeave == true &&
+        !checkPickup &&
+        !qr.busy &&
         !leave.busy &&
         !leave.needsVerification &&
         !_confirming &&
@@ -174,6 +210,14 @@ class _VolunteerPersonalTaskDetailScreenState
                   AppSpace.xl,
                 ),
                 children: [
+                  if (inTransit && !hasDropoff && !checkPickup && !qr.busy) ...[
+                    const AppNotice(
+                      dropoffQrUnavailable,
+                      icon: Icons.qr_code_2_rounded,
+                      tone: AppStatusTone.warning,
+                    ),
+                    const SizedBox(height: AppSpace.md),
+                  ],
                   if (issue != null) ...[
                     AppNotice(
                       issue.message,
@@ -246,7 +290,13 @@ class _VolunteerPersonalTaskDetailScreenState
             ),
           ),
         ),
-        bottomNavigationBar: canLeave || working || _confirming
+        bottomNavigationBar:
+            canLeave ||
+                working ||
+                _confirming ||
+                canScan ||
+                checkPickup ||
+                hasDropoff
             ? SafeArea(
                 top: false,
                 minimum: const EdgeInsets.fromLTRB(
@@ -261,25 +311,52 @@ class _VolunteerPersonalTaskDetailScreenState
                     constraints: const BoxConstraints(
                       maxWidth: AppSpace.contentWidth,
                     ),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        style: _leaveButtonStyle(),
-                        onPressed: canLeave ? _confirmLeave : null,
-                        icon: working
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.exit_to_app_rounded),
-                        label: Text(
-                          working
-                              ? 'Görev durumu güncelleniyor…'
-                              : 'Görevi Bırak',
-                        ),
-                      ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: AppSpace.sm,
+                      children: [
+                        if (canScan || checkPickup || hasDropoff)
+                          FilledButton.icon(
+                            onPressed: working || _confirming || qr.busy
+                                ? null
+                                : () => _openQr(
+                                    hasDropoff
+                                        ? widget.onDropoff
+                                        : widget.onPickup,
+                                  ),
+                            icon: Icon(
+                              hasDropoff
+                                  ? Icons.qr_code_2_rounded
+                                  : Icons.qr_code_scanner_rounded,
+                            ),
+                            label: Text(
+                              hasDropoff
+                                  ? 'Teslimat QR Kodunu Göster'
+                                  : checkPickup
+                                  ? 'Teslimat Durumunu Kontrol Et'
+                                  : 'Paket QR Kodunu Okut',
+                            ),
+                          ),
+                        if (canLeave || working || _confirming)
+                          OutlinedButton.icon(
+                            style: _leaveButtonStyle(),
+                            onPressed: canLeave ? _confirmLeave : null,
+                            icon: working
+                                ? const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.exit_to_app_rounded),
+                            label: Text(
+                              working
+                                  ? 'Görev durumu güncelleniyor…'
+                                  : 'Görevi Bırak',
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),

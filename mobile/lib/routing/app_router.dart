@@ -8,6 +8,7 @@ import '../features/auth/presentation/screens/login_screen.dart';
 import '../features/auth/presentation/screens/session_screen.dart';
 import '../features/coordination/presentation/request_list_filters.dart';
 import '../features/coordination/presentation/screens/attendant_home_screen.dart';
+import '../features/coordination/presentation/screens/delivery_qr_screens.dart';
 import '../features/coordination/presentation/screens/new_request_screen.dart';
 import '../features/coordination/presentation/screens/request_detail_screen.dart';
 import '../features/coordination/presentation/screens/request_list_screen.dart';
@@ -23,6 +24,8 @@ abstract final class AppRouteNames {
   static const requestDetail = 'requestDetail';
   static const volunteerTaskDetail = 'volunteerTaskDetail';
   static const volunteerPersonalTaskDetail = 'volunteerPersonalTaskDetail';
+  static const pickupQr = 'pickupQr';
+  static const dropoffQr = 'dropoffQr';
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -36,6 +39,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
     redirect: (context, route) {
       final auth = ref.read(authControllerProvider);
       final path = route.uri.path;
+      final name = route.topRoute?.name;
       final user = auth.user;
       final String destination;
       if (auth.status == AuthStatus.restoring) {
@@ -44,17 +48,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         destination = '/login';
       } else if (user.role == UserRole.admin) {
         destination = '/admin';
-      } else if (route.topRoute?.name == AppRouteNames.requestDetail) {
+      } else if (name == AppRouteNames.requestDetail) {
         final id = int.tryParse(route.pathParameters['requestId'] ?? '');
         destination = user.role != UserRole.attendant
             ? RoleTab.home.path
             : id == null || id < 1
             ? RoleTab.requests.path
             : path;
-      } else if (route.topRoute?.name == AppRouteNames.volunteerTaskDetail ||
-          route.topRoute?.name == AppRouteNames.volunteerPersonalTaskDetail) {
-        final personal =
-            route.topRoute?.name == AppRouteNames.volunteerPersonalTaskDetail;
+      } else if (const {
+        AppRouteNames.volunteerTaskDetail,
+        AppRouteNames.volunteerPersonalTaskDetail,
+        AppRouteNames.pickupQr,
+        AppRouteNames.dropoffQr,
+      }.contains(name)) {
+        final personal = name != AppRouteNames.volunteerTaskDetail;
         final id = int.tryParse(
           route.pathParameters[personal ? 'deliveryId' : 'requestId'] ?? '',
         );
@@ -96,7 +103,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           final path = switch (state.topRoute?.name) {
             AppRouteNames.requestDetail => RoleTab.requests.path,
             AppRouteNames.volunteerTaskDetail ||
-            AppRouteNames.volunteerPersonalTaskDetail => RoleTab.tasks.path,
+            AppRouteNames.volunteerPersonalTaskDetail ||
+            AppRouteNames.pickupQr ||
+            AppRouteNames.dropoffQr => RoleTab.tasks.path,
             _ => state.uri.path,
           };
           return RoleShell(
@@ -161,8 +170,49 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                           }
                         },
                         onLeft: () => _goToMyTasks(context),
+                        onPickup: () => _openDeliveryQr(
+                          context,
+                          AppRouteNames.pickupQr,
+                          id,
+                        ),
+                        onDropoff: () => _openDeliveryQr(
+                          context,
+                          AppRouteNames.dropoffQr,
+                          id,
+                        ),
                       );
                     },
+                    routes: [
+                      GoRoute(
+                        parentNavigatorKey: rootNavigator,
+                        path: 'pickup-qr',
+                        name: AppRouteNames.pickupQr,
+                        builder: (context, state) {
+                          final id = int.parse(
+                            state.pathParameters['deliveryId']!,
+                          );
+                          return PickupQrScreen(
+                            deliveryId: id,
+                            onBack: context.pop,
+                            onVerified: () => context.pushReplacementNamed(
+                              AppRouteNames.dropoffQr,
+                              pathParameters: {'deliveryId': '$id'},
+                            ),
+                          );
+                        },
+                      ),
+                      GoRoute(
+                        parentNavigatorKey: rootNavigator,
+                        path: 'dropoff-qr',
+                        name: AppRouteNames.dropoffQr,
+                        builder: (context, state) => DropoffQrScreen(
+                          deliveryId: int.parse(
+                            state.pathParameters['deliveryId']!,
+                          ),
+                          onBack: context.pop,
+                        ),
+                      ),
+                    ],
                   ),
                 if (tab == RoleTab.tasks)
                   GoRoute(
@@ -235,6 +285,10 @@ void _openVolunteerDelivery(BuildContext context, int id) =>
 
 void _goToMyTasks(BuildContext context) =>
     context.goNamed(RoleTab.tasks.name, queryParameters: {'view': 'mine'});
+
+void _openDeliveryQr(BuildContext context, String route, int id) {
+  context.pushNamed<void>(route, pathParameters: {'deliveryId': '$id'});
+}
 
 void _openRequest(BuildContext context, int id) {
   context.pushNamed<void>(

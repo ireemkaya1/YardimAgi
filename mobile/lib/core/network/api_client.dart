@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 const publicRequest = 'publicRequest';
+const expectedApiSession = 'expectedApiSession';
 const _requestSession = 'requestSession';
 
 class ApiSession {
@@ -32,6 +33,16 @@ Dio createApiClient({
     InterceptorsWrapper(
       onRequest: (options, handler) {
         final session = currentSession();
+        final expected = options.extra[expectedApiSession];
+        if (expected is ApiSession && !identical(expected, session)) {
+          handler.reject(
+            DioException.requestCancelled(
+              requestOptions: options,
+              reason: 'Session changed before sending request',
+            ),
+          );
+          return;
+        }
         if (session != null &&
             options.extra[publicRequest] != true &&
             options.uri.origin == Uri.parse(baseUrl).origin) {

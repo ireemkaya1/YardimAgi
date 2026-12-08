@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Yardım paketinin teslim alma QR kodunu okutmak için kamera izni gerekir.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Seçiminizle yakın yardım merkezlerini bulmak veya teslimat noktasını talebe eklemek için konum izni gerekir.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
