@@ -25,9 +25,24 @@ from .routers import admin, auth, data, deliveries, requests  # noqa: E402
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """
+    Uygulamanın açılışı ve kapanışı.
+
+    NEDEN try/finally
+    -----------------
+    `yield` düz yazılsaydı, uygulama çalışırken bir istisna yükseldiğinde
+    `close_pool()` satırına hiç gelinmezdi: bağlantı havuzu açık kalır,
+    PostgreSQL tarafında boşta bağlantılar birikir. `--reload` ile
+    çalışırken bu her yeniden başlatmada tekrarlanır.
+
+    `finally` havuzun her durumda kapanmasını garanti ediyor - normal
+    kapanışta da, hata sonrası kapanışta da.
+    """
     await open_pool()
-    yield
-    await close_pool()
+    try:
+        yield
+    finally:
+        await close_pool()
 
 
 app = FastAPI(
