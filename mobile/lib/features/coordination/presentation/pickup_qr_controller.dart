@@ -9,7 +9,7 @@ import 'volunteer_leave_controller.dart';
 import 'work_providers.dart';
 
 const dropoffQrUnavailable =
-    'Teslimat QR kodu bu oturumda bulunamadı. Teslimatı doğrulamak için yardım merkezi görevlisine başvurun.';
+    'Bu oturumda teslimat QR kodu yok. Yeni bir kod oluşturup teslimatı doğrulayacak görevliye gösterebilirsiniz.';
 
 enum PickupQrIssue {
   invalid('Geçersiz paket QR kodu. Yardım merkezinin verdiği kodu okutun.'),
@@ -62,12 +62,33 @@ enum PickupQrIssue {
 
 enum PickupQrResult { waiting, verified, sessionExpired }
 
+enum DropoffQrIssue {
+  forbidden(
+    'Bu teslimat için QR kodu oluşturma yetkiniz yok veya görev artık yolda değil.',
+  ),
+  changed('Görev durumu değişti. Teslimat bilgilerini kontrol edin.'),
+  uncertain(
+    'Yeni QR kodunun oluşturulup oluşturulmadığı doğrulanamadı. Önceki kod geçersiz olmuş olabilir. Bağlantınızı kontrol edip yeni bir kod oluşturabilirsiniz.',
+  );
+
+  const DropoffQrIssue(this.message);
+  final String message;
+
+  static DropoffQrIssue fromError(Object error) => switch (error) {
+    DioException(response: Response(statusCode: 403)) => forbidden,
+    DioException(response: Response(statusCode: 404 || 409 || 422)) => changed,
+    _ => uncertain,
+  };
+}
+
 class PickupQrState {
   const PickupQrState({
     this.deliveryId,
     this.busy = false,
     this.needsStatusCheck = false,
     this.issue,
+    this.reissuing = false,
+    this.reissueIssue,
     this._dropoffToken,
   });
 
@@ -75,6 +96,8 @@ class PickupQrState {
   final bool busy;
   final bool needsStatusCheck;
   final PickupQrIssue? issue;
+  final bool reissuing;
+  final DropoffQrIssue? reissueIssue;
   final String? _dropoffToken;
 }
 
@@ -117,7 +140,13 @@ class PickupQrController extends Notifier<PickupQrState> {
         return;
       }
       final status = _statusOf(next.asData!.value, id);
-      if (status == null || !status.isActive) state = const PickupQrState();
+      if (status == null ||
+          !status.isActive ||
+          (state._dropoffToken != null &&
+              !state.needsStatusCheck &&
+              status != VolunteerDeliveryStatus.inTransit)) {
+        state = const PickupQrState();
+      }
     });
     return const PickupQrState();
   }
@@ -185,11 +214,68 @@ class PickupQrController extends Notifier<PickupQrState> {
     );
   }
 
+  Future<bool> reissue(int deliveryId) async {
+    final user = _volunteer;
+    final repository = ref.read(authRepositoryProvider);
+    final session = repository.session;
+    final active = ref.read(_active);
+    if (user == null ||
+        session == null ||
+        deliveryId < 1 ||
+        state.busy ||
+        ref.read(volunteerLeaveProvider).busy ||
+        active.isLoading ||
+        _statusOf(active.asData?.value, deliveryId) !=
+            VolunteerDeliveryStatus.inTransit) {
+      return false;
+    }
+
+    // The previous token may be revoked even if we never receive the response.
+    state = PickupQrState(deliveryId: deliveryId, busy: true, reissuing: true);
+    try {
+      final token = await ref
+          .read(workRepositoryProvider)
+          .reissueVolunteerDropoff(deliveryId, session);
+      if (!_sameSession(user) || !identical(repository.session, session)) {
+        return false;
+      }
+      final current = ref.read(_active);
+      if (!current.isLoading &&
+          current.asData != null &&
+          _statusOf(current.asData?.value, deliveryId) !=
+              VolunteerDeliveryStatus.inTransit) {
+        state = const PickupQrState();
+        return false;
+      }
+      ref.invalidate(_active);
+      state = PickupQrState(deliveryId: deliveryId, dropoffToken: token);
+      return true;
+    } catch (error) {
+      if (_expired(error, user) ||
+          !_sameSession(user) ||
+          !identical(repository.session, session)) {
+        return false;
+      }
+      ref.invalidate(_active);
+      state = PickupQrState(
+        deliveryId: deliveryId,
+        reissueIssue: DropoffQrIssue.fromError(error),
+      );
+      return false;
+    }
+  }
+
   void restartScanner(int deliveryId) {
     if (state.deliveryId == deliveryId &&
         !state.busy &&
         !state.needsStatusCheck &&
         state._dropoffToken == null) {
+      state = const PickupQrState();
+    }
+  }
+
+  void clearDropoff(int deliveryId) {
+    if (state.deliveryId == deliveryId && !state.busy) {
       state = const PickupQrState();
     }
   }

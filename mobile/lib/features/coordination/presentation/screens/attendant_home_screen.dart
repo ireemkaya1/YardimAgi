@@ -17,10 +17,12 @@ class AttendantHomeScreen extends ConsumerWidget {
     super.key,
     required this.onViewRequests,
     required this.onOpenRequest,
+    required this.onScanDelivery,
   });
 
   final ValueChanged<RequestListShortcut> onViewRequests;
   final ValueChanged<int> onOpenRequest;
+  final VoidCallback onScanDelivery;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -147,6 +149,12 @@ class AttendantHomeScreen extends ConsumerWidget {
               onViewAll: () => onViewRequests(RequestListShortcut.personal),
               onOpenRequest: onOpenRequest,
               onRetry: () => ref.invalidate(personal),
+            ),
+            const SizedBox(height: AppSpace.md),
+            OutlinedButton.icon(
+              onPressed: onScanDelivery,
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: const Text('Teslimat QR Kodunu Okut'),
             ),
           ],
         ),

@@ -59,6 +59,14 @@ class _VolunteerPersonalTaskDetailScreenState
     }
   }
 
+  Future<void> _createDropoffQr() async {
+    if (_openingQr || ModalRoute.of(context)?.isCurrent != true) return;
+    final created = await ref
+        .read(pickupQrProvider.notifier)
+        .reissue(widget.deliveryId);
+    if (created && mounted) _openQr(widget.onDropoff);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -153,6 +161,11 @@ class _VolunteerPersonalTaskDetailScreenState
         fresh && activeTask?.status == VolunteerDeliveryStatus.inTransit;
     final hasDropoff =
         ref.watch(dropoffQrTokenProvider(widget.deliveryId)) != null;
+    final canCreateDropoff = inTransit && !hasDropoff && !checkPickup;
+    final creatingDropoff = qr.deliveryId == widget.deliveryId && qr.reissuing;
+    final reissueIssue = qr.deliveryId == widget.deliveryId
+        ? qr.reissueIssue
+        : null;
     final issue = leave.deliveryId == widget.deliveryId ? leave.issue : null;
     final canLeave =
         fresh &&
@@ -174,7 +187,7 @@ class _VolunteerPersonalTaskDetailScreenState
         : ref.watch(nearbyCenterDistancesProvider)?.asData?.value[centerId];
     final type = Theme.of(context).textTheme;
     return PopScope(
-      canPop: !working,
+      canPop: !working && !creatingDropoff,
       child: Scaffold(
         backgroundColor: AppPalette.surface,
         appBar: AppBar(
@@ -187,7 +200,7 @@ class _VolunteerPersonalTaskDetailScreenState
           ),
           leading: IconButton(
             tooltip: 'Geri',
-            onPressed: working ? null : widget.onBack,
+            onPressed: working || creatingDropoff ? null : widget.onBack,
             icon: const BackButtonIcon(),
           ),
           title: const Text('Görev Detayı'),
@@ -210,9 +223,9 @@ class _VolunteerPersonalTaskDetailScreenState
                   AppSpace.xl,
                 ),
                 children: [
-                  if (inTransit && !hasDropoff && !checkPickup && !qr.busy) ...[
-                    const AppNotice(
-                      dropoffQrUnavailable,
+                  if (canCreateDropoff && !qr.busy) ...[
+                    AppNotice(
+                      reissueIssue?.message ?? dropoffQrUnavailable,
                       icon: Icons.qr_code_2_rounded,
                       tone: AppStatusTone.warning,
                     ),
@@ -296,7 +309,9 @@ class _VolunteerPersonalTaskDetailScreenState
                 _confirming ||
                 canScan ||
                 checkPickup ||
-                hasDropoff
+                hasDropoff ||
+                canCreateDropoff ||
+                creatingDropoff
             ? SafeArea(
                 top: false,
                 minimum: const EdgeInsets.fromLTRB(
@@ -316,6 +331,25 @@ class _VolunteerPersonalTaskDetailScreenState
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: AppSpace.sm,
                       children: [
+                        if (canCreateDropoff || creatingDropoff)
+                          FilledButton.icon(
+                            onPressed: qr.busy || leave.busy
+                                ? null
+                                : _createDropoffQr,
+                            icon: creatingDropoff
+                                ? const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.qr_code_2_rounded),
+                            label: Text(
+                              creatingDropoff
+                                  ? 'QR kodu oluşturuluyor…'
+                                  : 'Yeni QR Kodu Oluştur',
+                            ),
+                          ),
                         if (canScan || checkPickup || hasDropoff)
                           FilledButton.icon(
                             onPressed: working || _confirming || qr.busy
