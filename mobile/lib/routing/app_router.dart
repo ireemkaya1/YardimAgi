@@ -8,6 +8,7 @@ import '../features/auth/presentation/screens/login_screen.dart';
 import '../features/auth/presentation/screens/session_screen.dart';
 import '../features/coordination/presentation/request_list_filters.dart';
 import '../features/coordination/presentation/screens/attendant_home_screen.dart';
+import '../features/coordination/presentation/screens/delivery_confirmation_scanner_screen.dart';
 import '../features/coordination/presentation/screens/delivery_qr_screens.dart';
 import '../features/coordination/presentation/screens/new_request_screen.dart';
 import '../features/coordination/presentation/screens/request_detail_screen.dart';
@@ -22,6 +23,7 @@ abstract final class AppRouteNames {
   static const login = 'login';
   static const session = 'session';
   static const requestDetail = 'requestDetail';
+  static const deliveryConfirmation = 'deliveryConfirmation';
   static const volunteerTaskDetail = 'volunteerTaskDetail';
   static const volunteerPersonalTaskDetail = 'volunteerPersonalTaskDetail';
   static const pickupQr = 'pickupQr';
@@ -48,6 +50,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         destination = '/login';
       } else if (user.role == UserRole.admin) {
         destination = '/admin';
+      } else if (name == AppRouteNames.deliveryConfirmation) {
+        destination = user.role == UserRole.attendant
+            ? path
+            : RoleTab.home.path;
       } else if (name == AppRouteNames.requestDetail) {
         final id = int.tryParse(route.pathParameters['requestId'] ?? '');
         destination = user.role != UserRole.attendant
@@ -96,6 +102,25 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         name: 'admin',
         builder: (context, state) => const SessionScreen(admin: true),
       ),
+      GoRoute(
+        path: '/delivery-confirmation',
+        name: AppRouteNames.deliveryConfirmation,
+        builder: (context, state) => DeliveryConfirmationScannerScreen.general(
+          onBack: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.goNamed(RoleTab.home.name);
+            }
+          },
+          onOpenRequest: (id) {
+            context.goNamed(
+              AppRouteNames.requestDetail,
+              pathParameters: {'requestId': '$id'},
+            );
+          },
+        ),
+      ),
       ShellRoute(
         builder: (context, state, child) {
           final user = ref.read(authControllerProvider).user;
@@ -129,6 +154,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                             queryParameters: {'view': shortcut.name},
                           ),
                           onOpenRequest: (id) => _openRequest(context, id),
+                          onScanDelivery: () => context.pushNamed<void>(
+                            AppRouteNames.deliveryConfirmation,
+                          ),
                         )
                       : VolunteerHomeScreen(
                           onViewAvailable: () =>

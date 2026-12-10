@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,10 +11,12 @@ import 'package:yardim_agi/core/widgets/app_surfaces.dart';
 import 'package:yardim_agi/features/auth/domain/auth_user.dart';
 import 'package:yardim_agi/features/auth/presentation/auth_controller.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_confirmation_repository.dart';
+import 'package:yardim_agi/features/coordination/data/delivery_token_inspection.dart';
 import 'package:yardim_agi/features/coordination/data/request_detail.dart';
 import 'package:yardim_agi/features/coordination/presentation/delivery_confirmation_controller.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_confirmation_result_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_confirmation_scanner_screen.dart';
+import 'package:yardim_agi/features/coordination/presentation/screens/delivery_map_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/request_detail_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/widgets/delivery_qr_camera.dart';
 import 'package:yardim_agi/features/coordination/presentation/work_providers.dart';
@@ -63,16 +66,16 @@ class _Auth extends AuthController {
 }
 
 class _Repository implements DeliveryConfirmationRepository {
-  _Repository({this.authorized = true});
-  final bool authorized;
-  final authorizationRequests = <DeliveryConfirmationTarget>[];
+  _Repository({this.onInspect});
+  final Future<DeliveryTokenInspection> Function()? onInspect;
+  final inspections = <String>[];
   final confirmations = <(DeliveryConfirmationTarget, String)>[];
   final reply = Completer<DeliveryConfirmationReceipt>();
 
   @override
-  Future<bool> canConfirm(DeliveryConfirmationTarget target) async {
-    authorizationRequests.add(target);
-    return authorized;
+  Future<DeliveryTokenInspection> inspect(String rawToken) async {
+    inspections.add(rawToken);
+    return onInspect == null ? _inspection() : onInspect!();
   }
 
   @override
@@ -83,6 +86,52 @@ class _Repository implements DeliveryConfirmationRepository {
     confirmations.add((target, rawToken));
     return reply.future;
   }
+}
+
+DeliveryTokenInspection _inspection([
+  Map<String, Object?> overrides = const {},
+]) => DeliveryTokenInspection.fromJson({
+  'delivery_id': _deliveryId,
+  'purpose': 'DROPOFF',
+  'is_usable': true,
+  'problem': null,
+  'expires_at': '2026-12-11T12:18:47.877720+00:00',
+  'delivery_status': 'IN_TRANSIT',
+  'request_id': _requestId,
+  'center_id': 7,
+  'center_name': 'Test Yardım Merkezi',
+  'address': 'Test Teslimat Adresi',
+  'latitude': 36.824018,
+  'longitude': 28.762933,
+  'items': [
+    {
+      'category_id': 4,
+      'code': 'HYGIENE',
+      'name': 'Hijyen paketi',
+      'quantity': 2,
+      'unit': 'paket',
+    },
+    {
+      'category_id': 5,
+      'code': 'WATER',
+      'name': 'İçme suyu',
+      'quantity': 3,
+      'unit': 'litre',
+    },
+  ],
+  'total_units': 5,
+  'volunteer_id': 19,
+  'volunteer_name': 'Test Gönüllüsü',
+  ...overrides,
+});
+
+DioException _httpError(int status) {
+  final request = RequestOptions();
+  return DioException.badResponse(
+    statusCode: status,
+    requestOptions: request,
+    response: Response(requestOptions: request, statusCode: status),
+  );
 }
 
 class _CameraPlatform extends MobileScannerPlatform {
@@ -134,6 +183,86 @@ class _CameraPlatform extends MobileScannerPlatform {
 
 void main() {
   final action = find.widgetWithText(FilledButton, 'Teslimatı Doğrula');
+  final confirm = find.widgetWithText(FilledButton, 'Teslimatı Onayla');
+
+  test(
+    'inspection yanıtı kimlikleri, konumu ve malzeme birimlerini ayrıştırır',
+    () {
+      final value = _inspection();
+      expect((value.requestId, value.deliveryId), (_requestId, _deliveryId));
+      expect(value.purpose, DeliveryQrPurpose.dropoff);
+      expect(value.isUsable, isTrue);
+      expect(value.problem, isNull);
+      expect(value.expiresAt, DateTime.utc(2026, 12, 11, 12, 18, 47, 877, 720));
+      expect((value.centerId, value.centerName), (7, 'Test Yardım Merkezi'));
+      expect((value.volunteerId, value.volunteerName), (19, 'Test Gönüllüsü'));
+      expect(
+        (value.address, value.latitude, value.longitude),
+        ('Test Teslimat Adresi', 36.824018, 28.762933),
+      );
+      expect(
+        value.items.map(
+          (item) =>
+              (item.categoryId, item.code, item.name, item.quantity, item.unit),
+        ),
+        [
+          (4, 'HYGIENE', 'Hijyen paketi', 2, 'paket'),
+          (5, 'WATER', 'İçme suyu', 3, 'litre'),
+        ],
+      );
+      expect(value.totalUnits, 5);
+    },
+  );
+
+  test(
+    'inspection eksik değerleri, bozuk koordinatları ve malzemeleri güvenli işler',
+    () {
+      final empty = DeliveryTokenInspection.fromJson({});
+      expect(empty.expiresAt, isNull);
+      expect(empty.latitude, isNull);
+      expect(empty.items, isEmpty);
+      expect(DeliveryConfirmationTarget.fromInspection(empty), isNull);
+      final malformed = _inspection({
+        'latitude': double.nan,
+        'longitude': '28',
+      });
+      expect(malformed.latitude, isNull);
+      expect(malformed.longitude, isNull);
+      expect(
+        () => _inspection({
+          'items': [
+            {'name': 'Su', 'quantity': '2'},
+          ],
+        }),
+        throwsFormatException,
+      );
+    },
+  );
+
+  for (final (code, expected) in [
+    ('capalandi', DeliveryAnchoringStatus.anchored),
+    ('kapali', DeliveryAnchoringStatus.disabled),
+    ('atilamadi', DeliveryAnchoringStatus.failed),
+    (null, DeliveryAnchoringStatus.unavailable),
+    ('other', DeliveryAnchoringStatus.unavailable),
+  ]) {
+    test('onay yanıtı çapalama sonucunu ayrıştırır ($code)', () {
+      final receipt = DeliveryConfirmationReceipt.fromJson({
+        'delivery_id': _deliveryId,
+        'block_index': 0,
+        'block_hash': 'test-block',
+        'tx_hash': code == 'capalandi' ? 'test-tx' : null,
+        'capa': code,
+      }, requestId: _requestId);
+      expect(
+        (receipt.requestId, receipt.deliveryId),
+        (_requestId, _deliveryId),
+      );
+      expect(receipt.anchoring, expected);
+      expect(receipt.localBlockNumber, 0);
+      expect(receipt.blockHash, 'test-block');
+    });
+  }
 
   Future<ProviderContainer> mount(
     WidgetTester tester, {
@@ -227,7 +356,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(DeliveryQrCamera), findsNothing);
-      expect(repository.authorizationRequests, isEmpty);
+      expect(repository.inspections, isEmpty);
       expect(repository.confirmations, isEmpty);
     });
   }
@@ -241,11 +370,15 @@ void main() {
     testWidgets(
       'eylem yetki, geçerli kimlik ve Yolda durumu gerektirir (${detail.id}, ${detail.deliveryId}, ${detail.deliveryStatus}, $authorized)',
       (tester) async {
-        final repository = _Repository(authorized: authorized);
-        await mount(tester, repository: repository, detail: detail);
+        final repository = _Repository();
+        await mount(
+          tester,
+          repository: authorized ? repository : null,
+          detail: detail,
+        );
         expect(action, findsNothing);
         expect(repository.confirmations, isEmpty);
-        if (authorized) expect(repository.authorizationRequests, isEmpty);
+        expect(repository.inspections, isEmpty);
       },
     );
   }
@@ -270,6 +403,7 @@ void main() {
     await container
         .read(deliveryConfirmationProvider(_requestId).notifier)
         .scan(replaced, _token);
+    expect(repository.inspections, isEmpty);
     expect(repository.confirmations, isEmpty);
   });
 
@@ -312,6 +446,14 @@ void main() {
 
       platform.emit(_token);
       platform.emit(_token);
+      await tester.pumpAndSettle();
+      expect(repository.inspections, [_token]);
+      expect(repository.confirmations, isEmpty);
+      expect(find.text('Teslimat Önizlemesi'), findsOneWidget);
+      expect(find.byType(DeliveryQrCamera), findsNothing);
+      expect(platform.disposals, 1);
+      await tester.tap(confirm);
+      await tester.tap(confirm);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 16));
       expect(repository.confirmations, hasLength(1));
@@ -320,8 +462,6 @@ void main() {
         (target.requestId, target.deliveryId, raw),
         (_requestId, _deliveryId, _token),
       );
-      expect(find.byType(DeliveryQrCamera), findsNothing);
-      expect(platform.disposals, 1);
       expect(find.text('Teslimat doğrulanıyor…'), findsOneWidget);
       repository.reply.complete(_receipt);
       await tester.pumpAndSettle();
@@ -361,6 +501,8 @@ void main() {
         await tester.tap(find.text('Yeniden Okut'));
         await tester.pumpAndSettle();
         scan!(_token);
+        await tester.pumpAndSettle();
+        await tester.tap(confirm);
         if (wrongResponse) {
           repository.reply.complete(
             const DeliveryConfirmationReceipt(
@@ -378,6 +520,7 @@ void main() {
             : DeliveryConfirmationIssue.unverified;
         expect(find.text(issue.message), findsOneWidget);
         expect(find.text('Yeniden Okut'), findsNothing);
+        expect(find.text('Teslimat Durumunu Kontrol Et'), findsOneWidget);
         expect(find.text('Teslimat Tamamlandı'), findsNothing);
         scan!(_token);
         await tester.pumpAndSettle();
@@ -400,6 +543,8 @@ void main() {
     await tester.tap(action);
     await tester.pumpAndSettle();
     scan!(_token);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
     await tester.pump();
     expect(repository.confirmations, hasLength(1));
     (container.read(authControllerProvider.notifier) as _Auth).signOut();
@@ -411,6 +556,189 @@ void main() {
       findsOneWidget,
     );
   });
+
+  for (final (payload, issue)
+      in <(Map<String, Object?>, DeliveryConfirmationIssue)>[
+        (
+          {'is_usable': false, 'problem': 'suresi_dolmus'},
+          DeliveryConfirmationIssue.expired,
+        ),
+        (
+          {'is_usable': false, 'problem': 'kullanilmis'},
+          DeliveryConfirmationIssue.used,
+        ),
+        (
+          {'is_usable': false, 'problem': 'iptal_edilmis'},
+          DeliveryConfirmationIssue.revoked,
+        ),
+        ({'purpose': 'PICKUP'}, DeliveryConfirmationIssue.wrongPurpose),
+        (
+          {'delivery_id': _deliveryId + 1},
+          DeliveryConfirmationIssue.wrongDelivery,
+        ),
+        (
+          {'request_id': _requestId + 1},
+          DeliveryConfirmationIssue.wrongDelivery,
+        ),
+        (
+          {'delivery_status': 'DELIVERED'},
+          DeliveryConfirmationIssue.invalidStatus,
+        ),
+        ({'is_usable': false}, DeliveryConfirmationIssue.invalidResponse),
+        ({'is_usable': 'true'}, DeliveryConfirmationIssue.invalidResponse),
+        ({'delivery_id': 0}, DeliveryConfirmationIssue.invalidResponse),
+      ]) {
+    testWidgets('HTTP 200 üstünden geçersiz QR onaya açılmaz ($payload)', (
+      tester,
+    ) async {
+      ValueChanged<String>? scan;
+      final repository = _Repository(
+        onInspect: () async => _inspection(payload),
+      );
+      await mount(
+        tester,
+        repository: repository,
+        camera: (callback) {
+          scan = callback;
+          return const SizedBox();
+        },
+      );
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      scan!(_token);
+      await tester.pumpAndSettle();
+      expect(find.text(issue.message), findsOneWidget);
+      expect(confirm, findsNothing);
+      expect(repository.confirmations, isEmpty);
+    });
+  }
+
+  for (final (status, issue) in [
+    (404, DeliveryConfirmationIssue.invalidCode),
+    (403, DeliveryConfirmationIssue.unauthorized),
+    (409, DeliveryConfirmationIssue.conflict),
+    (422, DeliveryConfirmationIssue.invalidStatus),
+  ]) {
+    testWidgets('inceleme HTTP $status hatasında onay göndermez', (
+      tester,
+    ) async {
+      ValueChanged<String>? scan;
+      final repository = _Repository(
+        onInspect: () async => throw _httpError(status),
+      );
+      await mount(
+        tester,
+        repository: repository,
+        camera: (callback) {
+          scan = callback;
+          return const SizedBox();
+        },
+      );
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      scan!(_token);
+      await tester.pumpAndSettle();
+      expect(find.text(issue.message), findsOneWidget);
+      expect(find.text('Yeniden Okut'), findsOneWidget);
+      expect(confirm, findsNothing);
+      expect(repository.confirmations, isEmpty);
+    });
+  }
+
+  for (final (type, issue) in [
+    (DioExceptionType.connectionError, DeliveryConfirmationIssue.network),
+    (DioExceptionType.receiveTimeout, DeliveryConfirmationIssue.timeout),
+  ]) {
+    testWidgets(
+      'QR inceleme $type sonrasında açık işlemle yeniden denenebilir',
+      (tester) async {
+        var attempts = 0;
+        final repository = _Repository(
+          onInspect: () async {
+            if (++attempts == 1) {
+              throw DioException(requestOptions: RequestOptions(), type: type);
+            }
+            return _inspection();
+          },
+        );
+        ValueChanged<String>? scan;
+        await mount(
+          tester,
+          repository: repository,
+          camera: (callback) {
+            scan = callback;
+            return const SizedBox();
+          },
+        );
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        scan!(_token);
+        await tester.pumpAndSettle();
+        expect(find.text(issue.message), findsOneWidget);
+        expect(attempts, 1);
+        await tester.tap(find.text('Yeniden Okut'));
+        await tester.pumpAndSettle();
+        scan!(_token);
+        await tester.pumpAndSettle();
+        expect(find.text('Teslimat Önizlemesi'), findsOneWidget);
+        expect(repository.inspections, [_token, _token]);
+        expect(repository.confirmations, isEmpty);
+      },
+    );
+  }
+
+  testWidgets(
+    'elle giriş önizleme gösterir, aynı kaydı haritada açar ve vazgeçince onay göndermez',
+    (tester) async {
+      final repository = _Repository();
+      await mount(
+        tester,
+        repository: repository,
+        camera: (_) => const SizedBox(),
+      );
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('QR Kodunu Elle Gir'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), _token);
+      await tester.tap(find.text('QR Kodunu İncele'));
+      await tester.pumpAndSettle();
+      expect(find.text('Teslimat Önizlemesi'), findsOneWidget);
+      expect(find.text('#724'), findsOneWidget);
+      expect(find.text('#24'), findsOneWidget);
+      expect(find.text('Test Yardım Merkezi'), findsOneWidget);
+      expect(find.text('Test Gönüllüsü'), findsOneWidget);
+      expect(find.text('Test Teslimat Adresi'), findsOneWidget);
+      expect(repository.confirmations, isEmpty);
+      final mapAction = find.widgetWithText(OutlinedButton, 'Haritada Gör');
+      await tester.scrollUntilVisible(mapAction, 120);
+      await tester.tap(mapAction);
+      await tester.pumpAndSettle();
+      final map = tester.widget<DeliveryMapScreen>(
+        find.byType(DeliveryMapScreen),
+      );
+      expect(map.readOnly, isTrue);
+      expect(find.text('Teslimat Noktası'), findsOneWidget);
+      expect(find.text('Onaylanan Teslimat Noktası'), findsNothing);
+      expect(
+        (map.initialPoint?.latitude, map.initialPoint?.longitude),
+        (36.824018, 28.762933),
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Vazgeç'), 180);
+      expect(find.text('Toplam birim'), findsOneWidget);
+      expect(find.text('5'), findsOneWidget);
+      await tester.tap(find.text('Vazgeç'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RequestDetailScreen), findsOneWidget);
+      expect(repository.inspections, [_token]);
+      expect(repository.confirmations, isEmpty);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text('Teslimat Önizlemesi'), findsNothing);
+    },
+  );
 
   for (final (anchoring, hasTxHash, label, tone) in [
     (

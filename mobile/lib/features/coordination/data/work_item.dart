@@ -1,10 +1,15 @@
 class RequestedSupply {
   RequestedSupply.fromJson(Map<String, dynamic> json)
-    : code = json['code'] as String?,
+    : categoryId = switch (json['category_id']) {
+        final int value when value > 0 => value,
+        _ => null,
+      },
+      code = json['code'] as String?,
       name = json['name'] as String,
       unit = json['unit'] as String?,
       quantity = json['quantity'] as num;
 
+  final int? categoryId;
   final String? code;
   final String name;
   final String? unit;

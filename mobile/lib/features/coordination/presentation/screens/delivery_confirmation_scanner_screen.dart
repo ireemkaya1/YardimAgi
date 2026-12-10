@@ -8,32 +8,68 @@ import '../delivery_confirmation_controller.dart';
 import '../widgets/delivery_qr_camera.dart';
 import '../widgets/delivery_qr_page.dart';
 import 'delivery_confirmation_result_screen.dart';
+import 'delivery_inspection_preview.dart';
 
 class DeliveryConfirmationScannerScreen extends ConsumerWidget {
-  const DeliveryConfirmationScannerScreen({super.key, required this.target});
+  const DeliveryConfirmationScannerScreen({super.key, required this._target})
+    : _onBack = null,
+      _onOpenRequest = null;
 
-  final DeliveryConfirmationTarget target;
+  const DeliveryConfirmationScannerScreen.general({
+    super.key,
+    required this._onBack,
+    required this._onOpenRequest,
+  }) : _target = null;
+
+  final DeliveryConfirmationTarget? _target;
+  final VoidCallback? _onBack;
+  final ValueChanged<int>? _onOpenRequest;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final attendant = ref.watch(deliveryConfirmationAttendantProvider);
-    final accessProvider = deliveryConfirmationTargetProvider(target.requestId);
-    final access = ref.watch(accessProvider);
-    final current = access.asData?.value;
-    final stateProvider = deliveryConfirmationProvider(target.requestId);
-    final confirmation = ref.watch(stateProvider);
-    final receipt = confirmation.asData?.value;
-    final busy = attendant != null && confirmation.isLoading;
+    final repository = ref.watch(deliveryConfirmationRepositoryProvider);
+    final target = _target;
+    final access = target == null
+        ? null
+        : ref.watch(deliveryConfirmationTargetProvider(target.requestId));
+    final provider = deliveryConfirmationProvider(target?.requestId);
+    final confirmation = ref.watch(provider);
+    final controller = ref.read(provider.notifier);
+    final busy = attendant != null && confirmation.busy;
     final authorized =
         attendant != null &&
-        current?.deliveryId == target.deliveryId &&
-        current?.requestId == target.requestId;
-    void back() => Navigator.of(context).pop();
+        repository != null &&
+        (target == null || target.matches(access?.asData?.value));
+    final back = _onBack ?? () => Navigator.of(context).pop();
+    void openRequest(int requestId) {
+      final open = _onOpenRequest;
+      if (open == null) {
+        back();
+      } else {
+        open(requestId);
+      }
+    }
 
-    if (attendant != null &&
-        receipt?.deliveryId == target.deliveryId &&
-        receipt?.requestId == target.requestId) {
-      return DeliveryConfirmationResultScreen(receipt: receipt, onBack: back);
+    final receipt = confirmation.receipt;
+    if (attendant != null && receipt != null) {
+      return DeliveryConfirmationResultScreen(
+        receipt: receipt,
+        onBack: () => openRequest(receipt.requestId),
+      );
+    }
+
+    final reviewId = confirmation.reviewRequestId;
+    final inspection = confirmation.inspection;
+    if (authorized && access?.isLoading != true && inspection != null) {
+      return DeliveryInspectionPreview(
+        inspection: inspection,
+        onConfirm: () => controller.confirm(target),
+        onCancel: () {
+          controller.reset();
+          back();
+        },
+      );
     }
 
     return PopScope(
@@ -43,39 +79,37 @@ class DeliveryConfirmationScannerScreen extends ConsumerWidget {
         onBack: busy ? null : back,
         children: [
           if (busy)
-            const AppStatePanel(title: 'Teslimat doğrulanıyor…', loading: true)
-          else if (access.isLoading && attendant != null)
-            const AppStatePanel(
-              title: 'Teslimat yetkisi kontrol ediliyor…',
+            AppStatePanel(
+              title: confirmation.stage == DeliveryConfirmationStage.inspecting
+                  ? 'QR kodu inceleniyor…'
+                  : 'Teslimat doğrulanıyor…',
               loading: true,
             )
-          else if (access.hasError && attendant != null)
-            AppStatePanel(
-              title: 'Teslimat yetkisi kontrol edilemedi.',
-              icon: Icons.cloud_off_outlined,
-              action: OutlinedButton(
-                onPressed: () => ref.invalidate(accessProvider),
-                child: const Text('Tekrar Dene'),
+          else if (attendant != null && reviewId != null)
+            _failure(
+              confirmation.issue!,
+              OutlinedButton(
+                onPressed: () => openRequest(reviewId),
+                child: const Text('Teslimat Durumunu Kontrol Et'),
               ),
             )
-          else if (!authorized || receipt != null)
+          else if (access?.isLoading == true && attendant != null)
+            const AppStatePanel(
+              title: 'Teslimat bilgisi kontrol ediliyor…',
+              loading: true,
+            )
+          else if (!authorized)
             const AppStatePanel(
               title: 'Bu teslimat için QR doğrulaması kullanılamıyor.',
               icon: Icons.lock_outline_rounded,
             )
-          else if (confirmation.error
-              case final DeliveryConfirmationIssue issue)
-            AppStatePanel(
-              title: 'Teslimat doğrulanamadı.',
-              description: issue.message,
-              icon: Icons.info_outline_rounded,
-              action: issue == DeliveryConfirmationIssue.invalidCode
-                  ? OutlinedButton(
-                      onPressed: () =>
-                          ref.read(stateProvider.notifier).scanAgain(),
-                      child: const Text('Yeniden Okut'),
-                    )
-                  : null,
+          else if (confirmation.issue case final issue?)
+            _failure(
+              issue,
+              OutlinedButton(
+                onPressed: controller.reset,
+                child: const Text('Yeniden Okut'),
+              ),
             )
           else ...[
             const AppNotice(
@@ -83,14 +117,81 @@ class DeliveryConfirmationScannerScreen extends ConsumerWidget {
               icon: Icons.qr_code_scanner_rounded,
               tone: AppStatusTone.info,
             ),
-            ref.watch(deliveryQrCameraProvider)((raw) {
-              if (context.mounted) {
-                ref.read(stateProvider.notifier).scan(target, raw);
-              }
-            }),
+            _TokenEntry(
+              onToken: (rawToken) => controller.scan(target, rawToken),
+            ),
           ],
         ],
       ),
     );
   }
+
+  Widget _failure(DeliveryConfirmationIssue issue, Widget action) =>
+      AppStatePanel(
+        title: 'Teslimat doğrulanamadı.',
+        description: issue.message,
+        icon: Icons.info_outline_rounded,
+        action: action,
+      );
+}
+
+class _TokenEntry extends ConsumerStatefulWidget {
+  const _TokenEntry({required this.onToken});
+
+  final ValueChanged<String> onToken;
+
+  @override
+  ConsumerState<_TokenEntry> createState() => _TokenEntryState();
+}
+
+class _TokenEntryState extends ConsumerState<_TokenEntry> {
+  bool _manual = false;
+  final _input = TextEditingController();
+
+  @override
+  void dispose() {
+    _input.clear();
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final token = _input.text;
+    _input.clear();
+    FocusScope.of(context).unfocus();
+    widget.onToken(token);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: AppSpace.md,
+    children: [
+      OutlinedButton.icon(
+        onPressed: () => setState(() {
+          _input.clear();
+          _manual = !_manual;
+        }),
+        icon: Icon(
+          _manual ? Icons.qr_code_scanner_rounded : Icons.keyboard_outlined,
+        ),
+        label: Text(_manual ? 'Kameraya Dön' : 'QR Kodunu Elle Gir'),
+      ),
+      if (_manual) ...[
+        TextField(
+          controller: _input,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => _submit(),
+          decoration: const InputDecoration(labelText: 'Teslimat QR kodu'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('QR Kodunu İncele')),
+      ] else
+        ref.watch(deliveryQrCameraProvider)((raw) {
+          if (mounted) widget.onToken(raw);
+        }),
+    ],
+  );
 }

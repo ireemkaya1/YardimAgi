@@ -67,8 +67,9 @@ class WorkRepository {
 
   Future<List<VolunteerTask>> volunteerTasks(
     VolunteerTaskFeed feed,
-    CancelToken cancellation,
-  ) async {
+    CancelToken cancellation, {
+    ApiSession? session,
+  }) async {
     final available = feed == VolunteerTaskFeed.available;
     final response = await _api.get<List<dynamic>>(
       available ? '/tasks/available' : '/tasks/mine',
@@ -76,6 +77,9 @@ class WorkRepository {
           ? null
           : {'active_only': feed == VolunteerTaskFeed.active},
       cancelToken: cancellation,
+      options: session == null
+          ? null
+          : Options(extra: {expectedApiSession: session}),
     );
     final parse = available ? VolunteerTask.available : VolunteerTask.personal;
     return [
@@ -133,5 +137,24 @@ class WorkRepository {
       throw const FormatException('Invalid pickup response');
     }
     return (deliveryId: id, dropoffToken: dropoff);
+  }
+
+  Future<String> reissueVolunteerDropoff(
+    int deliveryId,
+    ApiSession session,
+  ) async {
+    final response = await _api.post<Map<String, dynamic>>(
+      '/deliveries/$deliveryId/reissue-token',
+      options: Options(extra: {expectedApiSession: session}),
+    );
+    final data = response.data;
+    final token = data?['token'];
+    if (data?['purpose'] != 'DROPOFF' ||
+        data?['delivery_status'] != 'IN_TRANSIT' ||
+        token is! String ||
+        token.trim().runes.length < 16) {
+      throw const FormatException('Invalid dropoff reissue response');
+    }
+    return token;
   }
 }

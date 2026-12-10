@@ -13,11 +13,13 @@ class DeliveryMapScreen extends StatefulWidget {
     this.initialPoint,
     this.candidates = const [],
     this.readOnly = false,
+    this.readOnlyTitle = 'Onaylanan Teslimat Noktası',
   });
 
   final LatLng? initialPoint;
   final List<LatLng> candidates;
   final bool readOnly;
+  final String readOnlyTitle;
 
   @override
   State<DeliveryMapScreen> createState() => _DeliveryMapScreenState();
@@ -72,9 +74,7 @@ class _DeliveryMapScreenState extends State<DeliveryMapScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.readOnly
-              ? 'Onaylanan Teslimat Noktası'
-              : 'Teslimat Noktasını Seç',
+          widget.readOnly ? widget.readOnlyTitle : 'Teslimat Noktasını Seç',
         ),
       ),
       body: SafeArea(
