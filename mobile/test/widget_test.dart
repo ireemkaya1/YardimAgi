@@ -1844,6 +1844,113 @@ void main() {
     },
   );
 
+  testWidgets(
+    'üstlenme zaman aşımında uygun liste 503 olsa da teslimat doğrulanır',
+    (tester) async {
+      claimFixture();
+      api.onClaim = (options) {
+        api.feeds['/tasks/available'] = 503;
+        api.feeds['/tasks/mine'] = [
+          {..._personalTask(14, 'ASSIGNED'), 'id': 98},
+        ];
+        return DioException(
+          requestOptions: options,
+          type: DioExceptionType.receiveTimeout,
+        );
+      };
+      await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      final before = api.taskCalls.length;
+      await showClaimDialog(tester);
+      await tester.tap(dialogClaim);
+      await tester.pumpAndSettle();
+      expect(
+        api.taskCalls.skip(before),
+        containsAll(['/tasks/available', '/tasks/mine']),
+      );
+      expect(api.claimRequests, [14]);
+      expect(tester.widget<WorkListTab>(personalTaskTab).selected, isTrue);
+      final task = tester
+          .widget<VolunteerTaskCard>(find.byType(VolunteerTaskCard))
+          .task;
+      expect((task.requestId, task.deliveryId), (14, 98));
+    },
+  );
+
+  for (final (label, records) in [
+    ('farklı talep', [_personalTask(15, 'ASSIGNED')]),
+    (
+      'geçersiz teslimat',
+      [
+        {..._personalTask(14, 'ASSIGNED'), 'id': 0},
+      ],
+    ),
+    (
+      'çelişkili teslimatlar',
+      [
+        {..._personalTask(14, 'ASSIGNED'), 'id': 98},
+        {..._personalTask(14, 'ASSIGNED'), 'id': 99},
+      ],
+    ),
+  ]) {
+    testWidgets('üstlenme zaman aşımında $label başarı sayılmaz', (
+      tester,
+    ) async {
+      claimFixture();
+      api.onClaim = (options) {
+        api.feeds['/tasks/mine'] = records;
+        return DioException(
+          requestOptions: options,
+          type: DioExceptionType.receiveTimeout,
+        );
+      };
+      await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      await showClaimDialog(tester);
+      await tester.tap(dialogClaim);
+      await tester.pumpAndSettle();
+      expect(volunteerDetail, findsOneWidget);
+      expect(find.text('Görev başarıyla üstlenildi.'), findsNothing);
+      expect(api.claimRequests, [14]);
+    });
+  }
+
+  testWidgets('üstlenme doğrulamasının eski yanıtı yeni oturuma taşınmaz', (
+    tester,
+  ) async {
+    claimFixture();
+    final pending = Completer<Object>();
+    final oldApi = api;
+    api.onClaim = (options) {
+      oldApi.feeds['/tasks/mine'] = pending.future;
+      return DioException(
+        requestOptions: options,
+        type: DioExceptionType.receiveTimeout,
+      );
+    };
+    final container = await start(tester, stored: true);
+    await openVolunteerDetail(tester);
+    await showClaimDialog(tester);
+    final reads = oldApi.taskCalls.length;
+    await tester.tap(dialogClaim);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(oldApi.taskCalls.skip(reads), contains('/tasks/mine'));
+    await container.read(authControllerProvider.notifier).logout();
+    await tester.pumpAndSettle();
+    api = _Api(UniqueKey().toString())..role = 'VOLUNTEER';
+    container.read(apiClientProvider).httpClientAdapter = api;
+    await submit(tester);
+    pending.complete([
+      {..._personalTask(14, 'ASSIGNED'), 'id': 98},
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Görev başarıyla üstlenildi.'), findsNothing);
+    expect(volunteerDetail, findsNothing);
+    expect(oldApi.claimRequests, [14]);
+    expect(api.claimRequests, isEmpty);
+  });
+
   for (final (status, detail, issue) in [
     (403, 'private server data', VolunteerClaimIssue.forbidden),
     (409, 'Stok yetersiz: private server data', VolunteerClaimIssue.stock),
@@ -5209,6 +5316,83 @@ void main() {
       expect(find.text('#TA-42'), findsOneWidget);
     },
   );
+
+  for (final (label, personalFeed) in <(String, Object)>[
+    (
+      'kayıt oluşmuş olabilir',
+      [
+        {
+          'id': 83,
+          'address': 'Teslimat noktası',
+          'status': 'OPEN',
+          'urgency': 'MEDIUM',
+        },
+      ],
+    ),
+    ('listede kayıt yok', []),
+    ('liste yenilemesi başarısız', 503),
+  ]) {
+    testWidgets(
+      'talep zaman aşımında $label ve yeniden gönderim açık onay ister',
+      (tester) async {
+        api.feeds['/categories'] = [water];
+        final pending = Completer<Object>();
+        api.creationResponse = pending.future;
+        await start(tester, stored: true);
+        await tapTab(tester, 'Yeni Talep');
+        await pickCategories(tester, ['Su']);
+        await nextStep(tester);
+        await confirmDevice(tester);
+        await nextStep(tester);
+        await field(tester, 'Açıklama (isteğe bağlı)', 'Korunan taslak');
+        final before = api.feedCalls.length;
+        await tapVisible(tester, 'Talebi Oluştur');
+        await tester.pumpAndSettle();
+        expect(api.submissions, hasLength(1));
+        api.feeds['/requests/mine'] = personalFeed;
+        pending.completeError(
+          DioException(
+            requestOptions: RequestOptions(path: '/requests'),
+            type: DioExceptionType.receiveTimeout,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(api.feedCalls.skip(before), ['/requests/mine']);
+        expect(
+          find.textContaining('Talep sonucu doğrulanamadı'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            personalFeed == 503 ? 'listesi yenilenemedi' : 'listesi yenilendi',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Korunan taslak'), findsOneWidget);
+        expect(find.textContaining('Talep oluşturuldu.'), findsNothing);
+        expect(api.submissions, hasLength(1));
+
+        await tapVisible(tester, 'Talebi Oluştur');
+        await tester.pumpAndSettle();
+        expect(find.text('Talep yeniden gönderilsin mi?'), findsOneWidget);
+        await tester.tap(find.widgetWithText(TextButton, 'Vazgeç'));
+        await tester.pumpAndSettle();
+        expect(api.submissions, hasLength(1));
+        expect(find.text('Korunan taslak'), findsOneWidget);
+
+        if (label == 'listede kayıt yok') {
+          api.creationResponse = {'request_id': 84};
+          await tapVisible(tester, 'Talebi Oluştur');
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(FilledButton, 'Yeniden Gönder'));
+          await tester.pumpAndSettle();
+          expect(api.submissions, hasLength(2));
+          expect(api.submissions.last, api.submissions.first);
+          expect(find.text('Talep oluşturuldu. Talep no: 84'), findsOneWidget);
+        }
+      },
+    );
+  }
 
   Map<String, Object?> requestDetailFixture(int id) => {
     'id': id,

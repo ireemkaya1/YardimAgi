@@ -21,6 +21,16 @@ final requestSubmissionProvider = NotifierProvider<RequestSubmission, bool>(
   RequestSubmission.new,
 );
 
+class RequestSubmissionUncertain implements Exception {
+  const RequestSubmissionUncertain({required this.listRefreshed});
+
+  final bool listRefreshed;
+
+  String get message => listRefreshed
+      ? 'Talep sonucu doğrulanamadı. Benim Taleplerim listesi yenilendi. Yeniden göndermeden önce listeyi kontrol edin.'
+      : 'Talep sonucu doğrulanamadı ve Benim Taleplerim listesi yenilenemedi.';
+}
+
 class RequestSubmission extends Notifier<bool> {
   @override
   bool build() {
@@ -43,8 +53,32 @@ class RequestSubmission extends Notifier<bool> {
       ref.invalidate(workFeedProvider(WorkFeed.openRequests));
       ref.invalidate(workFeedProvider(WorkFeed.myRequests));
       return id;
-    } catch (_) {
+    } catch (error) {
       if (!isCurrentApiSession(ref, session)) return null;
+      if (error is DioException &&
+          error.response == null &&
+          switch (error.type) {
+            DioExceptionType.connectionError ||
+            DioExceptionType.connectionTimeout ||
+            DioExceptionType.sendTimeout ||
+            DioExceptionType.receiveTimeout => true,
+            _ => false,
+          }) {
+        var listRefreshed = false;
+        final personal = workFeedProvider(WorkFeed.myRequests);
+        ref.invalidate(personal);
+        final subscription = ref.listen(personal.future, (_, _) {});
+        try {
+          await subscription.read();
+          listRefreshed = true;
+        } catch (_) {
+          // A failed read leaves the original write outcome unknown.
+        } finally {
+          subscription.close();
+        }
+        if (!isCurrentApiSession(ref, session)) return null;
+        throw RequestSubmissionUncertain(listRefreshed: listRefreshed);
+      }
       rethrow;
     } finally {
       if (isCurrentApiSession(ref, session)) state = false;

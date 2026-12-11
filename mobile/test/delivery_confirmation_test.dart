@@ -142,6 +142,9 @@ class _CameraPlatform extends MobileScannerPlatform {
   int disposals = 0;
   Rect? scanWindow;
   bool denied = false;
+  bool torchFails = false;
+  Completer<void>? pendingStart;
+  Completer<void>? pendingStop;
 
   @override
   Stream<BarcodeCapture?> get barcodesStream => frames.stream;
@@ -153,7 +156,8 @@ class _CameraPlatform extends MobileScannerPlatform {
   @override
   Future<MobileScannerViewAttributes> start(StartOptions options) async {
     starts++;
-    expect(options.formats, [BarcodeFormat.qrCode]);
+    expectSync(options.formats, [BarcodeFormat.qrCode]);
+    await pendingStart?.future;
     if (denied) {
       throw const MobileScannerException(
         errorCode: MobileScannerErrorCode.permissionDenied,
@@ -167,13 +171,21 @@ class _CameraPlatform extends MobileScannerPlatform {
   }
 
   @override
-  Future<void> stop() async => stops++;
+  Future<void> stop() async {
+    stops++;
+    await pendingStop?.future;
+  }
+
   @override
   Future<void> dispose() async => disposals++;
   @override
   Future<void> updateScanWindow(Rect? window) async => scanWindow = window;
   @override
-  Future<void> toggleTorch() async => torches.add(TorchState.on);
+  Future<void> toggleTorch() async {
+    if (torchFails) throw StateError('synthetic torch failure');
+    torches.add(TorchState.on);
+  }
+
   @override
   Widget buildCameraView() => const ColoredBox(color: Colors.black);
 
@@ -474,6 +486,154 @@ void main() {
       expect(find.text('Talep #24'), findsOneWidget);
     },
   );
+
+  testWidgets('kamera devam etmeden önce geciken native stop tamamlanır', (
+    tester,
+  ) async {
+    final platform = _CameraPlatform();
+    useCamera(platform);
+    final repository = _Repository();
+    await mount(tester, repository: repository);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(platform.starts, 1);
+    final pending = platform.pendingStop = Completer<void>();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(platform.stops, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(platform.starts, 1);
+    platform.emit(_token);
+    await tester.pump();
+    expect(repository.inspections, isEmpty);
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(platform.starts, 2);
+    await tester.pump();
+    expect(find.text('El Fenerini Aç'), findsOneWidget);
+    platform.emit(_token);
+    await tester.pumpAndSettle();
+    expect(repository.inspections, [_token]);
+  });
+
+  testWidgets(
+    'kamera kapatılırken geciken native start ile temizlik çakışmaz',
+    (tester) async {
+      final platform = _CameraPlatform();
+      final pending = platform.pendingStart = Completer<void>();
+      useCamera(platform);
+      final repository = _Repository();
+      await mount(tester, repository: repository);
+      await tester.tap(action);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(platform.starts, 1);
+      await tester.tap(find.byTooltip('Geri'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(platform.disposals + platform.stops, 0);
+      platform.emit(_token);
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(platform.disposals, 1);
+      expect(repository.inspections, isEmpty);
+      expect(find.byType(DeliveryConfirmationScannerScreen), findsNothing);
+    },
+  );
+
+  testWidgets('fener hatasından sonra aynı kamera QR okuyabilir', (
+    tester,
+  ) async {
+    final platform = _CameraPlatform()..torchFails = true;
+    useCamera(platform);
+    final repository = _Repository();
+    await mount(tester, repository: repository);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    final torch = find.text('El Fenerini Aç');
+    await Scrollable.ensureVisible(tester.element(torch), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(torch.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('El feneri kullanılamadı.'), findsOneWidget);
+    platform.emit(_token);
+    await tester.pumpAndSettle();
+    expect(repository.inspections, [_token]);
+  });
+
+  testWidgets('elle girişe geçince eski kamera callback’i önizleme başlatmaz', (
+    tester,
+  ) async {
+    ValueChanged<String>? scan;
+    final repository = _Repository();
+    await mount(
+      tester,
+      repository: repository,
+      camera: (callback) {
+        scan = callback;
+        return const SizedBox();
+      },
+    );
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    final oldScan = scan!;
+    await tester.tap(find.text('QR Kodunu Elle Gir'));
+    await tester.pumpAndSettle();
+    oldScan(_token);
+    await tester.pumpAndSettle();
+    expect(repository.inspections, isEmpty);
+    expect(find.text('Kameraya Dön'), findsOneWidget);
+  });
+
+  testWidgets(
+    'kamera izni reddedilince ön plana dönüş izin istemini yinelemez',
+    (tester) async {
+      final platform = _CameraPlatform()..denied = true;
+      useCamera(platform);
+      await mount(tester, repository: _Repository());
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text('Kamera izni gerekli'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(platform.starts, 1);
+      expect(find.text('Kamera izni gerekli'), findsOneWidget);
+      platform.denied = false;
+      await tester.tap(find.text('Tekrar Dene'));
+      await tester.pumpAndSettle();
+      expect(platform.starts, 2);
+      await tester.tap(find.byTooltip('Geri'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('kamera beklerken doğrulanmış oturum kapanırsa tekrar başlamaz', (
+    tester,
+  ) async {
+    final platform = _CameraPlatform();
+    final pending = platform.pendingStart = Completer<void>();
+    useCamera(platform);
+    final repository = _Repository();
+    final container = await mount(tester, repository: repository);
+    await tester.tap(action);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(platform.starts, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    (container.read(authControllerProvider.notifier) as _Auth).signOut();
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    pending.complete();
+    platform.emit(_token);
+    await tester.pumpAndSettle();
+    expect(platform.starts, 1);
+    expect(platform.disposals, 1);
+    expect(repository.inspections, isEmpty);
+    expect(find.byType(DeliveryQrCamera), findsNothing);
+  });
 
   for (final wrongResponse in [true, false]) {
     testWidgets(

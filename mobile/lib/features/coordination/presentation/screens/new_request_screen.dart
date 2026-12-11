@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_surfaces.dart';
+import '../../../auth/presentation/auth_controller.dart';
 import '../../data/delivery_address.dart';
 import '../../data/delivery_locations.dart';
 import '../../data/request_creation.dart';
@@ -70,6 +71,8 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
   bool _includeAddressDetails = false;
   String? _locationError;
   String? _error;
+  RequestSubmissionUncertain? _uncertainSubmission;
+  bool _confirmingResubmission = false;
   RequestUrgency _urgency = RequestUrgency.medium;
 
   @override
@@ -304,8 +307,40 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
     }
   }
 
+  Future<bool> _confirmResubmission() async {
+    _confirmingResubmission = true;
+    try {
+      return await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('Talep yeniden gönderilsin mi?'),
+              content: const Text(
+                'İlk gönderim bir kayıt oluşturmuş olabilir. Benim Taleplerim listesini kontrol edin. Yeniden göndermek ikinci bir kayıt oluşturabilir.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: const Text('Vazgeç'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('Yeniden Gönder'),
+                ),
+              ],
+            ),
+          ) ==
+          true;
+    } finally {
+      _confirmingResubmission = false;
+    }
+  }
+
   Future<void> _advance(List<AidCategory> options) async {
-    if (_locating || ref.read(requestSubmissionProvider)) return;
+    if (_locating ||
+        _confirmingResubmission ||
+        ref.read(requestSubmissionProvider)) {
+      return;
+    }
     FocusScope.of(context).unfocus();
     if (_step == 0) {
       if (!options.any((option) => _quantities.containsKey(option.code))) {
@@ -355,6 +390,15 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
       _goToStep(0);
       return;
     }
+    if (_uncertainSubmission != null) {
+      final session = ref.read(authenticatedApiSessionProvider);
+      if (session == null ||
+          !await _confirmResubmission() ||
+          !mounted ||
+          !identical(ref.read(authenticatedApiSessionProvider), session)) {
+        return;
+      }
+    }
     setState(() => _error = null);
     try {
       final id = await ref
@@ -377,6 +421,8 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
         SnackBar(content: Text('Talep oluşturuldu. Talep no: $id')),
       );
       context.goNamed('requests');
+    } on RequestSubmissionUncertain catch (outcome) {
+      if (mounted) setState(() => _uncertainSubmission = outcome);
     } catch (error) {
       if (!mounted) return;
       final status = error is DioException ? error.response?.statusCode : null;
@@ -457,7 +503,11 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (_error case final message?) ...[
+                      if ((_error ??
+                              (_step == 2 && !submitting
+                                  ? _uncertainSubmission?.message
+                                  : null))
+                          case final message?) ...[
                         _message(message),
                         const SizedBox(height: 6),
                       ],

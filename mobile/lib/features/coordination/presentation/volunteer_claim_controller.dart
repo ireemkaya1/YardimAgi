@@ -194,19 +194,19 @@ class VolunteerClaimController extends Notifier<VolunteerClaimState> {
       needsVerification: true,
     );
     try {
-      final (_, active) = await (
-        ref.refresh(volunteerTasksProvider(VolunteerTaskFeed.available).future),
-        ref.refresh(volunteerTasksProvider(VolunteerTaskFeed.active).future),
-      ).wait;
+      // Availability may fail independently of the volunteer's own deliveries.
+      ref
+          .refresh(volunteerTasksProvider(VolunteerTaskFeed.available).future)
+          .ignore();
+      final active = await ref.refresh(
+        volunteerTasksProvider(VolunteerTaskFeed.active).future,
+      );
       if (!isCurrentApiSession(ref, session)) return null;
-      final deliveryId = active
-          .where(
-            (task) =>
-                task.requestId == requestId && task.status?.isActive == true,
-          )
-          .firstOrNull
-          ?.deliveryId;
-      if (issue.uncertain && deliveryId != null) {
+      final matches = active.where(
+        (task) => task.requestId == requestId && task.status?.isActive == true,
+      );
+      final deliveryId = matches.singleOrNull?.deliveryId;
+      if (issue.uncertain && deliveryId != null && deliveryId > 0) {
         return _complete(requestId, deliveryId);
       }
       state = VolunteerClaimState(requestId: requestId, issue: issue);

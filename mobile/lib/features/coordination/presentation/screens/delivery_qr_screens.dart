@@ -59,6 +59,8 @@ class PickupQrScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final owner = ref.watch(_qrVolunteer);
+    final route = ModalRoute.of(context);
     final active = ref.watch(_active);
     final scan = ref.watch(pickupQrProvider);
     final current = scan.deliveryId == deliveryId
@@ -140,7 +142,12 @@ class PickupQrScreen extends ConsumerWidget {
               tone: AppStatusTone.info,
             ),
             ref.watch(deliveryQrCameraProvider)((raw) {
-              if (!context.mounted) return;
+              if (!context.mounted ||
+                  route?.isCurrent == false ||
+                  owner == null ||
+                  !identical(owner, ref.read(_qrVolunteer))) {
+                return;
+              }
               _run(
                 context,
                 () => ref.read(pickupQrProvider.notifier).scan(deliveryId, raw),
