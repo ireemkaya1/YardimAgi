@@ -45,7 +45,7 @@ enum DeliveryAnchoringStatus { anchored, failed, disabled, unavailable }
 
 /// A positive physical delivery acknowledgment. Anchoring metadata is optional.
 class DeliveryConfirmationReceipt {
-  const DeliveryConfirmationReceipt({
+  const DeliveryConfirmationReceipt._({
     required this.requestId,
     required this.deliveryId,
     this.localBlockNumber,
@@ -59,24 +59,43 @@ class DeliveryConfirmationReceipt {
     required int requestId,
   }) {
     final id = json['delivery_id'];
-    if (id is! int || id < 1) {
+    if (id is! int || id < 1 || requestId < 1) {
       throw const FormatException('Invalid confirmation receipt');
     }
-    return DeliveryConfirmationReceipt(
+
+    final blockHash = _hash(json['block_hash'], _localHashFormat);
+    final txHash = _hash(json['tx_hash'], _transactionHashFormat);
+    final blockNumber = switch (json['block_index']) {
+      final int index when index > 0 => index,
+      _ => null,
+    };
+    final inconsistentBlock =
+        (json['block_hash'] != null && blockHash == null) ||
+        (json['block_index'] != null &&
+            (blockNumber == null || blockHash == null));
+
+    // This describes the server's acknowledgment. It is not a chain lookup.
+    final anchoring = inconsistentBlock
+        ? DeliveryAnchoringStatus.unavailable
+        : switch (json['capa']) {
+            'capalandi' when blockNumber != null && txHash != null =>
+              DeliveryAnchoringStatus.anchored,
+            'atilamadi' when json['tx_hash'] == null =>
+              DeliveryAnchoringStatus.failed,
+            'kapali'
+                when json['block_index'] == null && json['tx_hash'] == null =>
+              DeliveryAnchoringStatus.disabled,
+            _ => DeliveryAnchoringStatus.unavailable,
+          };
+    return DeliveryConfirmationReceipt._(
       requestId: requestId,
       deliveryId: id,
-      localBlockNumber: switch (json['block_index']) {
-        final int index when index >= 0 => index,
-        _ => null,
-      },
-      blockHash: _optionalText(json['block_hash']),
-      ethereumTransactionHash: _optionalText(json['tx_hash']),
-      anchoring: switch (json['capa']) {
-        'capalandi' => DeliveryAnchoringStatus.anchored,
-        'atilamadi' => DeliveryAnchoringStatus.failed,
-        'kapali' => DeliveryAnchoringStatus.disabled,
-        _ => DeliveryAnchoringStatus.unavailable,
-      },
+      localBlockNumber: blockHash == null ? null : blockNumber,
+      blockHash: blockHash,
+      ethereumTransactionHash: anchoring == DeliveryAnchoringStatus.anchored
+          ? txHash
+          : null,
+      anchoring: anchoring,
     );
   }
 
@@ -87,8 +106,15 @@ class DeliveryConfirmationReceipt {
   final String? ethereumTransactionHash;
   final DeliveryAnchoringStatus anchoring;
 
-  static String? _optionalText(Object? value) =>
-      value is String && value.trim().isNotEmpty ? value.trim() : null;
+  bool get hasLocalBlock => localBlockNumber != null && blockHash != null;
+
+  static final _localHashFormat = RegExp(r'^[0-9a-f]{64}$');
+  static final _transactionHashFormat = RegExp(r'^0x[0-9a-fA-F]{64}$');
+
+  static String? _hash(Object? value, RegExp format) {
+    final text = value is String ? value.trim() : null;
+    return text != null && format.hasMatch(text) ? text : null;
+  }
 }
 
 enum DeliveryConfirmationIssue {

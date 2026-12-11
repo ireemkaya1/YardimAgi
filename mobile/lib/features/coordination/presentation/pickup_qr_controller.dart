@@ -239,15 +239,18 @@ class PickupQrController extends Notifier<PickupQrState> {
       if (!_sameSession(user) || !identical(repository.session, session)) {
         return false;
       }
+      // Keep the token private until the active delivery status is confirmed.
       final current = ref.read(_active);
-      if (!current.isLoading &&
-          current.asData != null &&
-          _statusOf(current.asData?.value, deliveryId) !=
-              VolunteerDeliveryStatus.inTransit) {
+      final tasks = await (current.isLoading
+          ? ref.read(_active.future)
+          : ref.refresh(_active.future));
+      if (!_sameSession(user) || !identical(repository.session, session)) {
+        return false;
+      }
+      if (_statusOf(tasks, deliveryId) != VolunteerDeliveryStatus.inTransit) {
         state = const PickupQrState();
         return false;
       }
-      ref.invalidate(_active);
       state = PickupQrState(deliveryId: deliveryId, dropoffToken: token);
       return true;
     } catch (error) {

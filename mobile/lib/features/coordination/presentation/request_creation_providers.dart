@@ -55,15 +55,16 @@ class RequestSubmission extends Notifier<bool> {
       return id;
     } catch (error) {
       if (!isCurrentApiSession(ref, session)) return null;
-      if (error is DioException &&
-          error.response == null &&
-          switch (error.type) {
-            DioExceptionType.connectionError ||
-            DioExceptionType.connectionTimeout ||
-            DioExceptionType.sendTimeout ||
-            DioExceptionType.receiveTimeout => true,
-            _ => false,
-          }) {
+      if (error is FormatException ||
+          (error is DioException &&
+              error.response == null &&
+              switch (error.type) {
+                DioExceptionType.connectionError ||
+                DioExceptionType.connectionTimeout ||
+                DioExceptionType.sendTimeout ||
+                DioExceptionType.receiveTimeout => true,
+                _ => false,
+              })) {
         var listRefreshed = false;
         final personal = workFeedProvider(WorkFeed.myRequests);
         ref.invalidate(personal);

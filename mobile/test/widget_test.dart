@@ -17,6 +17,7 @@ import 'package:yardim_agi/core/theme/app_theme.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_locations.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_address.dart';
 import 'package:yardim_agi/features/coordination/data/request_creation.dart';
+import 'package:yardim_agi/features/coordination/data/request_detail.dart';
 import 'package:yardim_agi/features/coordination/presentation/request_creation_providers.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/attendant_home_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_confirmation_scanner_screen.dart';
@@ -1266,6 +1267,7 @@ void main() {
   ) async {
     api.feeds['/requests/open'] = [
       {
+        'id': 16,
         'urgency': 'HIGH',
         'status': 'OPEN',
         'address': 'Atatürk Caddesi',
@@ -1313,8 +1315,7 @@ void main() {
     api.role = 'VOLUNTEER';
     api.feeds['/tasks/available'] = [
       {
-        'request_id': 17,
-        'urgency': 'CRITICAL',
+        ..._availableTask(17, 'CRITICAL'),
         'center_name': 'Alım Merkezi',
         'address': 'Teslimat Mahallesi',
         'contact_name': 'Gizli kişi',
@@ -1397,7 +1398,7 @@ void main() {
           'delivery_id': deliveryId,
           'capa': 'atilamadi',
           'block_index': 7,
-          'block_hash': 'synthetic_local_block_hash',
+          'block_hash': 'ab' * 32,
           'tx_hash': null,
         };
       };
@@ -1455,13 +1456,13 @@ void main() {
       expect(find.text('Teslimat Tamamlandı'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text(
-          'Ethereum çapası kaydedilemedi. Yerel teslimat kaydı korunuyor.',
+          'Ethereum çapası kaydedilemedi. Sunucu yerel blok kaydı bildirdi.',
         ),
         130,
       );
       expect(
         find.text(
-          'Ethereum çapası kaydedilemedi. Yerel teslimat kaydı korunuyor.',
+          'Ethereum çapası kaydedilemedi. Sunucu yerel blok kaydı bildirdi.',
         ),
         findsOneWidget,
       );
@@ -1496,6 +1497,73 @@ void main() {
       expect(api.deliveryQrRequests.map((request) => request.$1), [
         '/deliveries/inspect-token',
       ]);
+    },
+  );
+
+  testWidgets(
+    'QR önizlemesinden sonra talep durumu değişirse eski onay callback’i POST göndermez',
+    (tester) async {
+      const requestId = 24;
+      const path = '/requests/$requestId';
+      const token = 'synthetic_state_change_dropoff';
+      final current = {
+        'id': requestId,
+        'urgency': 'HIGH',
+        'status': 'IN_TRANSIT',
+        'delivery_id': 724,
+        'delivery_status': 'IN_TRANSIT',
+      };
+      api.feeds[path] = current;
+      api.onDeliveryQrRequest = (options) {
+        expectSync(options.path, '/deliveries/inspect-token');
+        return {
+          'delivery_id': 724,
+          'request_id': requestId,
+          'purpose': 'DROPOFF',
+          'is_usable': true,
+          'delivery_status': 'IN_TRANSIT',
+        };
+      };
+      ValueChanged<String>? scan;
+      final container = await start(
+        tester,
+        stored: true,
+        qrCamera: (callback) {
+          scan = callback;
+          return const SizedBox();
+        },
+      );
+      container.read(appRouterProvider).go(path);
+      await tester.pumpAndSettle();
+      final open = find.widgetWithText(FilledButton, 'Teslimatı Doğrula');
+      await tester.scrollUntilVisible(open, 140);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      scan!(token);
+      await tester.pumpAndSettle();
+      expect(find.text('Teslimat Önizlemesi'), findsOneWidget);
+      final staleConfirm = tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Teslimatı Onayla'),
+          )
+          .onPressed!;
+      api.feeds[path] = {
+        ...current,
+        'status': 'DELIVERED',
+        'delivery_status': 'DELIVERED',
+      };
+      final updated = container.refresh(
+        requestDetailProvider(requestId).future,
+      );
+      await tester.pumpAndSettle();
+      expect((await updated)?.status, RequestStatus.delivered);
+      expect(find.text('Teslimatı Onayla'), findsNothing);
+      staleConfirm();
+      await tester.pumpAndSettle();
+      expect(api.deliveryQrRequests.map((request) => request.$1), [
+        '/deliveries/inspect-token',
+      ]);
+      expect(find.text('Teslimat Tamamlandı'), findsNothing);
     },
   );
 
@@ -1948,6 +2016,101 @@ void main() {
     expect(find.text('Görev başarıyla üstlenildi.'), findsNothing);
     expect(volunteerDetail, findsNothing);
     expect(oldApi.claimRequests, [14]);
+    expect(api.claimRequests, isEmpty);
+  });
+
+  for (final (label, activeRecords) in <(String, List<Object?>)>[
+    ('bireysel durum bilinmiyor', [_personalTask(16, 'UNRECOGNIZED')]),
+    (
+      'bireysel durum eksik',
+      [
+        {..._personalTask(16, 'ASSIGNED'), 'status': null},
+      ],
+    ),
+    ('aktif listede terminal durum var', [_personalTask(16, 'DELIVERED')]),
+    (
+      'geçerli ve bozuk kayıt birlikte',
+      [
+        _personalTask(16, 'ASSIGNED'),
+        {..._personalTask(17, 'IN_TRANSIT'), 'id': '107'},
+      ],
+    ),
+  ]) {
+    testWidgets('üstlenme öncesi $label ise aktif liste güvenilir sayılmaz', (
+      tester,
+    ) async {
+      claimFixture();
+      api.feeds['/tasks/mine'] = activeRecords;
+      final container = await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      expect(
+        container
+            .read(volunteerTasksProvider(VolunteerTaskFeed.active))
+            .hasError,
+        isTrue,
+      );
+      expect(tester.widget<FilledButton>(pageClaimButton).onPressed, isNull);
+      expect(
+        await container.read(volunteerClaimProvider.notifier).claim(14),
+        isNull,
+      );
+      expect(api.claimRequests, isEmpty);
+    });
+  }
+
+  testWidgets(
+    'üstlenme zaman aşımında doğru kayıt yanındaki ikinci aktif teslimat başarı sayılmaz',
+    (tester) async {
+      claimFixture();
+      api.onClaim = (options) {
+        api.feeds['/tasks/mine'] = [
+          {..._personalTask(14, 'ASSIGNED'), 'id': 98},
+          _personalTask(15, 'IN_TRANSIT'),
+        ];
+        return DioException(
+          requestOptions: options,
+          type: DioExceptionType.receiveTimeout,
+        );
+      };
+      await start(tester, stored: true);
+      await openVolunteerDetail(tester);
+      await showClaimDialog(tester);
+      await tester.tap(dialogClaim);
+      await tester.pumpAndSettle();
+      expect(volunteerDetail, findsOneWidget);
+      expect(find.text('Güncel görev durumu doğrulanamadı.'), findsOneWidget);
+      expect(find.text('Görev başarıyla üstlenildi.'), findsNothing);
+      expect(api.claimRequests, [14]);
+    },
+  );
+
+  testWidgets('bozuk kalem içeren uygun görev listesi üstlenmeye izin vermez', (
+    tester,
+  ) async {
+    claimFixture();
+    final container = await start(tester, stored: true);
+    await openVolunteerDetail(tester);
+    final provider = volunteerTasksProvider(VolunteerTaskFeed.available);
+    api.feeds['/tasks/available'] = [
+      _availableTask(14, 'HIGH'),
+      {
+        ..._availableTask(15, 'LOW'),
+        'items': [
+          {'name': 'Su', 'quantity': '2'},
+        ],
+      },
+    ];
+    final rejection = expectLater(
+      container.refresh(provider.future),
+      throwsFormatException,
+    );
+    await tester.pumpAndSettle();
+    await rejection;
+    expect(tester.widget<FilledButton>(pageClaimButton).onPressed, isNull);
+    expect(
+      await container.read(volunteerClaimProvider.notifier).claim(14),
+      isNull,
+    );
     expect(api.claimRequests, isEmpty);
   });
 
@@ -2765,6 +2928,71 @@ void main() {
     return container;
   }
 
+  testWidgets(
+    'QR yenilemesi bitse de bekleyen aktif durum sorgusu terminalse token saklanmaz',
+    (tester) async {
+      final container = await openDropoffForStatusCheck(tester);
+      final reissue = Completer<Object>();
+      api.onReissue = (_) => reissue.future;
+      final renewing = container.read(pickupQrProvider.notifier).reissue(724);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(api.reissueRequests, hasLength(2));
+
+      final pendingActive = Completer<Object>();
+      final provider = volunteerTasksProvider(VolunteerTaskFeed.active);
+      api.feeds['/tasks/mine'] = pendingActive.future;
+      final beforeRead = api.taskCalls.length;
+      final active = container.refresh(provider.future);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(api.taskCalls.skip(beforeRead), ['/tasks/mine']);
+      final reads = api.taskCalls.length;
+      reissue.complete(reissueFixture(renewedToken));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(container.read(dropoffQrTokenProvider(724)), isNull);
+      expect(container.read(pickupQrProvider).busy, isTrue);
+      expect(find.byType(QrImageView), findsNothing);
+      expect(api.taskCalls, hasLength(reads));
+
+      personalFixture('DELIVERED');
+      pendingActive.complete([]);
+      await tester.pumpAndSettle();
+      expect(await active, isEmpty);
+      expect(await renewing, isFalse);
+      expect(container.read(dropoffQrTokenProvider(724)), isNull);
+      expect(find.byType(QrImageView), findsNothing);
+      expect(renewDropoff, findsNothing);
+      expect(api.reissueRequests, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'paylaşılan aktif görev sağlayıcısı QR durum kontrolüyle hatadan toparlanır',
+    (tester) async {
+      final container = await openDropoffForStatusCheck(tester);
+      final provider = volunteerTasksProvider(VolunteerTaskFeed.active);
+      api.feeds['/tasks/mine'] = 503;
+      final rejected = expectLater(
+        container.refresh(provider.future),
+        throwsA(isA<DioException>()),
+      );
+      await tester.pumpAndSettle();
+      await rejected;
+      expect(container.read(provider).hasError, isTrue);
+      expect(find.text('Teslimat tamamlandı.'), findsNothing);
+      final reads = api.taskCalls.length;
+
+      personalFixture('IN_TRANSIT');
+      await tester.tap(find.byTooltip('Teslimat durumunu yenile'));
+      await tester.pumpAndSettle();
+      expect(api.taskCalls.skip(reads), ['/tasks/mine']);
+      expect(container.read(provider).requireValue.single.deliveryId, 724);
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(api.reissueRequests, hasLength(1));
+    },
+  );
+
   Future<void> waitForStatusCheck(WidgetTester tester) async {
     await tester.pump(const Duration(seconds: 10));
     await tester.pump(const Duration(milliseconds: 350));
@@ -2786,7 +3014,11 @@ void main() {
         await waitForStatusCheck(tester);
         expect(api.taskCalls.skip(callsBefore), ['/tasks/mine']);
 
-        final otherDelivery = {...personalDelivery('IN_TRANSIT'), 'id': 725};
+        final otherDelivery = {
+          ...personalDelivery('IN_TRANSIT'),
+          'id': 725,
+          'request_id': 25,
+        };
         api.feeds['/tasks/mine'] = [otherDelivery];
         api.feeds['/tasks/mine?active_only=false'] = [
           personalDelivery(terminal),
@@ -3439,7 +3671,12 @@ void main() {
           'address': 'IŞIKLI Mahallesi',
           'center_name': 'İZMİR Yardım Merkezi',
         },
-        {..._availableTask(81, 'LOW'), 'items': []},
+        {
+          ..._availableTask(81, 'LOW'),
+          'items': [
+            {'name': 'Hijyen paketi', 'quantity': 2, 'unit': 'paket'},
+          ],
+        },
       ];
       await start(tester, stored: true);
       await tapTab(tester, 'Görevler');
@@ -4312,7 +4549,12 @@ void main() {
       expect(find.text('Gösterilecek talep yok.'), findsOneWidget);
 
       api.feeds['/requests/mine'] = [
-        {'urgency': 'LOW', 'status': 'MATCHED', 'address': 'Yeni adres'},
+        {
+          'id': 15,
+          'urgency': 'LOW',
+          'status': 'MATCHED',
+          'address': 'Yeni adres',
+        },
       ];
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 320));
       await tester.pumpAndSettle();
@@ -5393,6 +5635,33 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'talep POST yanıtında geçersiz kimlik başarı sayılmaz ve ikinci POST açılmaz',
+    (tester) async {
+      api.feeds['/categories'] = [water];
+      api.creationResponse = {'request_id': 0};
+      await start(tester, stored: true);
+      await tapTab(tester, 'Yeni Talep');
+      await pickCategories(tester, ['Su']);
+      await nextStep(tester);
+      await confirmDevice(tester);
+      await nextStep(tester);
+      final reads = api.feedCalls.length;
+      await tapVisible(tester, 'Talebi Oluştur');
+      await tester.pumpAndSettle();
+      expect(api.feedCalls.skip(reads), ['/requests/mine']);
+      expect(find.textContaining('Talep sonucu doğrulanamadı'), findsOneWidget);
+      expect(find.textContaining('Talep oluşturuldu.'), findsNothing);
+      expect(api.submissions, hasLength(1));
+      await tapVisible(tester, 'Talebi Oluştur');
+      await tester.pumpAndSettle();
+      expect(find.text('Talep yeniden gönderilsin mi?'), findsOneWidget);
+      expect(api.submissions, hasLength(1));
+      await tester.tap(find.widgetWithText(TextButton, 'Vazgeç'));
+      await tester.pumpAndSettle();
+    },
+  );
 
   Map<String, Object?> requestDetailFixture(int id) => {
     'id': id,

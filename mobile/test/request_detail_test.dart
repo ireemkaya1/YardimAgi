@@ -93,6 +93,16 @@ void main() {
     }
   });
 
+  test('talep liste ve detay kimlikleri hatalıysa ayrıştırma reddedilir', () {
+    for (final id in [null, 0, -1, '24', 24.0]) {
+      expect(
+        () => WorkItem.fromJson({'id': id, 'urgency': 'HIGH'}),
+        throwsFormatException,
+      );
+      expect(() => RequestDetail.fromJson({'id': id}), throwsFormatException);
+    }
+  });
+
   test('talep kimliği okunurken gönüllü görev kayıtları ayrıştırılabilir', () {
     final request = WorkItem.fromJson({'id': 24, 'urgency': 'HIGH'});
     final task = VolunteerTask.personal({

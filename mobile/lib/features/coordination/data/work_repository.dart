@@ -39,12 +39,16 @@ class WorkRepository {
   }
 
   Future<int> createRequest(RequestDraft draft, ApiSession session) async {
-    final response = await _api.post<Map<String, dynamic>>(
+    final response = await _api.post<Object?>(
       '/requests',
       data: draft.toJson(),
       options: Options(extra: {expectedApiSession: session}),
     );
-    return response.data!['request_id'] as int;
+    final data = response.data;
+    return requirePositiveInt(
+      data is Map ? data['request_id'] : null,
+      'request ID',
+    );
   }
 
   Future<RequestDetail> requestDetail(int id, CancelToken cancellation) async {
@@ -52,7 +56,9 @@ class WorkRepository {
       '/requests/$id',
       cancelToken: cancellation,
     );
-    return RequestDetail.fromJson(response.data!);
+    final detail = RequestDetail.fromJson(response.data!);
+    if (detail.id != id) throw const FormatException('Mismatched request ID');
+    return detail;
   }
 
   Future<List<WorkItem>> load(WorkFeed feed, CancelToken cancellation) async {
@@ -82,10 +88,42 @@ class WorkRepository {
           ? null
           : Options(extra: {expectedApiSession: session}),
     );
-    final parse = available ? VolunteerTask.available : VolunteerTask.personal;
-    return [
-      for (final row in response.data!) parse(row as Map<String, dynamic>),
-    ];
+    final rows = response.data;
+    if (rows == null) throw const FormatException('Missing task feed');
+    final tasks = <VolunteerTask>[];
+    final ids = <int>{};
+    final liveRequests = <int>{};
+    var hasActiveDelivery = false;
+    for (final row in rows) {
+      if (row is! Map<String, dynamic>) {
+        throw const FormatException('Invalid task row');
+      }
+      final task = available
+          ? VolunteerTask.available(row)
+          : VolunteerTask.personal(row);
+      if (task.urgency == null ||
+          (available && task.supplies.isEmpty) ||
+          !ids.add(task.deliveryId ?? task.requestId)) {
+        throw const FormatException('Invalid or duplicate task');
+      }
+      if (!available) {
+        final status = task.status!;
+        if (status != VolunteerDeliveryStatus.cancelled &&
+            !liveRequests.add(task.requestId)) {
+          throw const FormatException('Conflicting deliveries for request');
+        }
+        if (status.isActive) {
+          if (hasActiveDelivery) {
+            throw const FormatException('Multiple active deliveries');
+          }
+          hasActiveDelivery = true;
+        } else if (feed == VolunteerTaskFeed.active) {
+          throw const FormatException('Terminal delivery in active feed');
+        }
+      }
+      tasks.add(task);
+    }
+    return tasks;
   }
 
   Future<Map<int, VolunteerPickupCenter>> volunteerCenters(
@@ -106,11 +144,7 @@ class WorkRepository {
       '/tasks/$requestId/claim',
       options: Options(extra: {expectedApiSession: session}),
     );
-    final id = response.data?['delivery_id'];
-    if (id is! int || id < 1) {
-      throw const FormatException('Invalid delivery ID');
-    }
-    return id;
+    return requirePositiveInt(response.data?['delivery_id'], 'delivery ID');
   }
 
   Future<void> leaveVolunteerDelivery(

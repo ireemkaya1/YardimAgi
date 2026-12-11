@@ -157,6 +157,29 @@ void main() {
     expect(canConfirm(tester), isFalse);
   });
 
+  tileTest(
+    'üst zoom sınırında güncel kare gereklidir ve tekrar yakınlaştırma onayı sıfırlamaz',
+    (tester) async {
+      await mount(tester);
+      final zoomIn = find.byTooltip('Yakınlaştır');
+      for (var zoom = 16; zoom < 19; zoom++) {
+        await tester.tap(zoomIn);
+        await tester.pumpAndSettle();
+      }
+      final current = layer(tester);
+      success(tester, current, _tileAt(first, zoom: 18));
+      await tester.pumpAndSettle();
+      expect(canConfirm(tester), isFalse);
+      success(tester, current, _tileAt(first, zoom: 19));
+      await tester.pumpAndSettle();
+      expect(canConfirm(tester), isTrue);
+      await tester.tap(zoomIn);
+      await tester.pumpAndSettle();
+      expect(layer(tester).key, current.key);
+      expect(canConfirm(tester), isTrue);
+    },
+  );
+
   tileTest('yeni pinin karesi yüklenene kadar önceki başarı geçersizdir', (
     tester,
   ) async {

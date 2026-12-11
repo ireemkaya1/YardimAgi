@@ -110,21 +110,18 @@ class _BlockchainRecord extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final txHash = receipt.ethereumTransactionHash;
-    final status =
-        receipt.anchoring == DeliveryAnchoringStatus.anchored &&
-            (txHash == null || txHash.trim().isEmpty)
-        ? DeliveryAnchoringStatus.unavailable
-        : receipt.anchoring;
-    final (label, message, icon, tone) = switch (status) {
+    final (label, message, icon, tone) = switch (receipt.anchoring) {
       DeliveryAnchoringStatus.anchored => (
         'Kaydedildi',
-        'Ethereum çapası kaydedildi.',
+        'Sunucu Ethereum çapasının kaydedildiğini bildirdi.',
         Icons.link_rounded,
         AppStatusTone.positive,
       ),
       DeliveryAnchoringStatus.failed => (
         'Başarısız',
-        'Ethereum çapası kaydedilemedi. Yerel teslimat kaydı korunuyor.',
+        receipt.hasLocalBlock
+            ? 'Ethereum çapası kaydedilemedi. Sunucu yerel blok kaydı bildirdi.'
+            : 'Ethereum çapası kaydedilemedi. Yerel blok bilgisi eksik.',
         Icons.info_outline_rounded,
         AppStatusTone.warning,
       ),
@@ -136,7 +133,7 @@ class _BlockchainRecord extends StatelessWidget {
       ),
       DeliveryAnchoringStatus.unavailable => (
         'Bilgi yok',
-        'Ethereum çapalama bilgisi bulunamadı.',
+        'Ethereum çapalama bilgisi doğrulanamadı.',
         Icons.info_outline_rounded,
         AppStatusTone.neutral,
       ),
