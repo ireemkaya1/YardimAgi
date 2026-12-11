@@ -42,7 +42,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final auth = ref.read(authControllerProvider);
       final path = route.uri.path;
       final name = route.topRoute?.name;
-      final user = auth.user;
+      final user = auth.authenticatedUser;
       final String destination;
       if (auth.status == AuthStatus.restoring) {
         destination = '/session';
@@ -123,7 +123,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       ShellRoute(
         builder: (context, state, child) {
-          final user = ref.read(authControllerProvider).user;
+          final user = ref.read(authenticatedUserProvider);
           if (user == null) return const SizedBox.shrink();
           final path = switch (state.topRoute?.name) {
             AppRouteNames.requestDetail => RoleTab.requests.path,
@@ -146,7 +146,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               name: tab.name,
               builder: (context, state) => switch (tab) {
                 RoleTab.home =>
-                  ref.read(authControllerProvider).user?.role ==
+                  ref.read(authenticatedUserProvider)?.role ==
                           UserRole.attendant
                       ? AttendantHomeScreen(
                           onViewRequests: (shortcut) => context.goNamed(
@@ -233,12 +233,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                         parentNavigatorKey: rootNavigator,
                         path: 'dropoff-qr',
                         name: AppRouteNames.dropoffQr,
-                        builder: (context, state) => DropoffQrScreen(
-                          deliveryId: int.parse(
+                        builder: (context, state) {
+                          final id = int.parse(
                             state.pathParameters['deliveryId']!,
-                          ),
-                          onBack: context.pop,
-                        ),
+                          );
+                          return DropoffQrScreen(
+                            key: ValueKey(id),
+                            deliveryId: id,
+                            onBack: context.pop,
+                          );
+                        },
                       ),
                     ],
                   ),

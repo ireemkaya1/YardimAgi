@@ -253,11 +253,17 @@ class _DropoffQrScreenState extends ConsumerState<DropoffQrScreen> {
       _scheduleCheck();
       return;
     }
-    final session = ref.read(authRepositoryProvider).session;
+    final auth = ref.read(authRepositoryProvider);
+    final session = auth.session;
     if (session == null) return;
     final repository = ref.read(workRepositoryProvider);
     final id = widget.deliveryId;
     final cancellation = CancelToken();
+    bool isCurrentCheck() =>
+        _canCheck &&
+        !cancellation.isCancelled &&
+        widget.deliveryId == id &&
+        identical(auth.session, session);
     _timer?.cancel();
     setState(() => _check = cancellation);
     try {
@@ -271,7 +277,7 @@ class _DropoffQrScreenState extends ConsumerState<DropoffQrScreen> {
           session: session,
         ),
       };
-      if (!_canCheck || cancellation.isCancelled) return;
+      if (!isCurrentCheck()) return;
       final activeStatus = _deliveryStatus(tasks, id);
       var status = activeStatus;
       if (status == null) {
@@ -281,7 +287,7 @@ class _DropoffQrScreenState extends ConsumerState<DropoffQrScreen> {
           cancellation,
           session: session,
         );
-        if (!_canCheck || cancellation.isCancelled) return;
+        if (!isCurrentCheck()) return;
         status = _deliveryStatus(history, id);
       }
       setState(() {
@@ -303,7 +309,7 @@ class _DropoffQrScreenState extends ConsumerState<DropoffQrScreen> {
         ref.invalidate(_active);
       }
     } catch (_) {
-      if (_canCheck && !cancellation.isCancelled) {
+      if (isCurrentCheck()) {
         setState(() => _checkFailed = true);
       }
     } finally {

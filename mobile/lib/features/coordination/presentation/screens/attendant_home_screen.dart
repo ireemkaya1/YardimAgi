@@ -27,7 +27,7 @@ class AttendantHomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final name = ref.watch(
-      authControllerProvider.select((state) => state.user?.name.trim()),
+      authenticatedUserProvider.select((user) => user?.name.trim()),
     );
     final type = Theme.of(context).textTheme;
     final open = workFeedProvider(WorkFeed.openRequests);

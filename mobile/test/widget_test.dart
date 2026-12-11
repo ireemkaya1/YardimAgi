@@ -16,6 +16,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:yardim_agi/core/theme/app_theme.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_locations.dart';
 import 'package:yardim_agi/features/coordination/data/delivery_address.dart';
+import 'package:yardim_agi/features/coordination/data/request_creation.dart';
+import 'package:yardim_agi/features/coordination/presentation/request_creation_providers.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/attendant_home_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_confirmation_scanner_screen.dart';
 import 'package:yardim_agi/features/coordination/presentation/screens/delivery_map_screen.dart';
@@ -306,6 +308,42 @@ class _Api implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+class _ControlledStorage extends FlutterSecureStorage {
+  _ControlledStorage(this.beforeDelete, {this.beforeWrite});
+
+  final Future<void> Function() beforeDelete;
+  final Future<void> Function()? beforeWrite;
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    await beforeWrite?.call();
+    await super.write(key: key, value: value);
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    await beforeDelete();
+    await super.delete(key: key);
+  }
+}
+
 void main() {
   late _Api api;
   late _DeliveryLocations locations;
@@ -329,13 +367,21 @@ void main() {
   Future<ProviderContainer> start(
     WidgetTester tester, {
     bool stored = false,
+    bool reuseStorage = false,
     bool settle = true,
     Widget Function(ValueChanged<String>)? qrCamera,
+    FlutterSecureStorage? secureStorage,
   }) async {
-    FlutterSecureStorage.setMockInitialValues(stored ? {_key: api.token} : {});
+    if (!reuseStorage) {
+      FlutterSecureStorage.setMockInitialValues(
+        stored ? {_key: api.token} : {},
+      );
+    }
     final container = ProviderContainer(
       overrides: [
         deliveryLocationsProvider.overrideWithValue(locations),
+        if (secureStorage != null)
+          secureStorageProvider.overrideWithValue(secureStorage),
         if (qrCamera != null)
           deliveryQrCameraProvider.overrideWithValue(qrCamera),
       ],
@@ -608,6 +654,301 @@ void main() {
     await tester.pumpAndSettle();
     expect(loginButton, findsOneWidget);
     expect(await storage.read(key: _key), isNull);
+  });
+
+  for (final expired in [false, true]) {
+    testWidgets(
+      'oturum kapanırken depolama beklese de hesap paneli kapanır (401: $expired)',
+      (tester) async {
+        final deletion = Completer<void>();
+        var deletionStarted = false;
+        final container = await start(
+          tester,
+          stored: true,
+          secureStorage: _ControlledStorage(() {
+            deletionStarted = true;
+            return deletion.future;
+          }),
+        );
+        await tapTab(tester, 'Profil');
+        await openProfileOption(tester, 'Hesap Bilgileri');
+        final controller = container.read(authControllerProvider.notifier);
+        api.rejectProfile = expired;
+        final closing = expired
+            ? expectLater(
+                container.read(apiClientProvider).get('/auth/me'),
+                throwsA(isA<DioException>()),
+              )
+            : controller.logout();
+        try {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 650));
+          await tester.pump();
+          expect(deletionStarted, isTrue);
+          expect(find.byType(ProfileSettingsSheet), findsNothing);
+          expect(find.byType(ProfileContent), findsNothing);
+          expect(find.text(api.profileEmail), findsNothing);
+          expect(container.read(authRepositoryProvider).session, isNull);
+          expect(
+            await container.read(
+              workFeedProvider(WorkFeed.openRequests).future,
+            ),
+            isEmpty,
+          );
+        } finally {
+          deletion.complete();
+          await tester.pumpAndSettle();
+          await closing;
+        }
+        expect(loginButton, findsOneWidget);
+        expect(await storage.read(key: _key), isNull);
+      },
+    );
+  }
+
+  for (final restoring in [false, true]) {
+    testWidgets(
+      'güvenli depolama hatası görünür ve oturum kapalı kalır (geri yükleme: $restoring)',
+      (tester) async {
+        api.rejectProfile = restoring;
+        final container = await start(
+          tester,
+          stored: true,
+          secureStorage: _ControlledStorage(
+            () async => throw StateError('synthetic storage failure'),
+          ),
+        );
+        if (!restoring) {
+          await container.read(authControllerProvider.notifier).logout();
+          await tester.pumpAndSettle();
+        }
+        expect(loginButton, findsOneWidget);
+        expect(
+          find.text('Kayıtlı oturum silinemedi. Lütfen tekrar giriş yapın.'),
+          findsOneWidget,
+        );
+        expect(find.text('synthetic storage failure'), findsNothing);
+        expect(container.read(authControllerProvider).status, AuthStatus.error);
+        expect(container.read(authRepositoryProvider).session, isNull);
+      },
+    );
+  }
+
+  testWidgets('silme hatasından sonra yeniden başlatma eski oturumu açmaz', (
+    tester,
+  ) async {
+    final deviceStorage = _ControlledStorage(
+      () async => throw StateError('synthetic storage deletion failure'),
+    );
+    final first = await start(
+      tester,
+      stored: true,
+      secureStorage: deviceStorage,
+    );
+    expect(first.read(authControllerProvider).status, AuthStatus.authenticated);
+    await first.read(authControllerProvider.notifier).logout();
+    await tester.pumpAndSettle();
+    expect(first.read(authControllerProvider).status, AuthStatus.error);
+    expect(
+      await deviceStorage.read(key: _key),
+      isNot(anyOf(isNull, api.token)),
+    );
+
+    final profilesBeforeRestart = api.profileCount;
+    await tester.pumpWidget(const SizedBox.shrink());
+    first.dispose();
+    final restarted = await start(
+      tester,
+      reuseStorage: true,
+      secureStorage: deviceStorage,
+    );
+    expect(
+      restarted.read(authControllerProvider).status,
+      AuthStatus.unauthenticated,
+    );
+    expect(restarted.read(authRepositoryProvider).session, isNull);
+    expect(find.byType(AttendantHomeScreen), findsNothing);
+    expect(loginButton, findsOneWidget);
+    expect(api.profileCount, profilesBeforeRestart);
+  });
+
+  testWidgets('silme beklerken yeniden başlatma eski oturumu açmaz', (
+    tester,
+  ) async {
+    final deleting = Completer<void>();
+    final deletion = Completer<void>();
+    final deviceStorage = _ControlledStorage(() {
+      deleting.complete();
+      return deletion.future;
+    });
+    final first = await start(
+      tester,
+      stored: true,
+      secureStorage: deviceStorage,
+    );
+    final closing = first.read(authControllerProvider.notifier).logout();
+    await tester.pump();
+    expect(deleting.isCompleted, isTrue);
+    expect(
+      await deviceStorage.read(key: _key),
+      isNot(anyOf(isNull, api.token)),
+    );
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    first.dispose();
+    final profilesBeforeRestart = api.profileCount;
+    final restarted = await start(
+      tester,
+      reuseStorage: true,
+      secureStorage: deviceStorage,
+    );
+    expect(
+      restarted.read(authControllerProvider).status,
+      AuthStatus.unauthenticated,
+    );
+    expect(api.profileCount, profilesBeforeRestart);
+    deletion.complete();
+    await closing;
+  });
+
+  testWidgets(
+    'başarılı manuel giriş kapatma işaretini değiştirir ve yeni oturum geri yüklenir',
+    (tester) async {
+      final deviceStorage = _ControlledStorage(
+        () async => throw StateError('synthetic storage deletion failure'),
+      );
+      final first = await start(
+        tester,
+        stored: true,
+        secureStorage: deviceStorage,
+      );
+      await first.read(authControllerProvider.notifier).logout();
+      await tester.pumpAndSettle();
+      expect(
+        await deviceStorage.read(key: _key),
+        isNot(anyOf(isNull, api.token)),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      first.dispose();
+      final restarted = await start(
+        tester,
+        reuseStorage: true,
+        secureStorage: deviceStorage,
+      );
+      expect(
+        restarted.read(authControllerProvider).status,
+        AuthStatus.unauthenticated,
+      );
+
+      api = _Api(UniqueKey().toString())..profileName = 'Yeni Oturum';
+      restarted.read(apiClientProvider).httpClientAdapter = api;
+      await submit(tester);
+      expect(
+        restarted.read(authControllerProvider).authenticatedUser?.name,
+        'Yeni Oturum',
+      );
+      expect(await deviceStorage.read(key: _key), api.token);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      restarted.dispose();
+      final third = await start(
+        tester,
+        reuseStorage: true,
+        secureStorage: deviceStorage,
+      );
+      expect(
+        third.read(authControllerProvider).authenticatedUser?.name,
+        'Yeni Oturum',
+      );
+      expect(api.loginCount, 1);
+      expect(api.profileCount, 2);
+    },
+  );
+
+  for (final deleteFails in [false, true]) {
+    testWidgets(
+      'işaret yazılamadığında token silme denenir (silme hatası: $deleteFails)',
+      (tester) async {
+        var deletionAttempts = 0;
+        final deviceStorage = _ControlledStorage(
+          () async {
+            deletionAttempts++;
+            if (deleteFails) {
+              throw StateError('synthetic storage deletion failure');
+            }
+          },
+          beforeWrite: () async =>
+              throw StateError('synthetic storage write failure'),
+        );
+        final first = await start(
+          tester,
+          stored: true,
+          secureStorage: deviceStorage,
+        );
+        await first.read(authControllerProvider.notifier).logout();
+        await tester.pumpAndSettle();
+        expect(deletionAttempts, 1);
+        expect(first.read(authRepositoryProvider).session, isNull);
+        expect(loginButton, findsOneWidget);
+        if (deleteFails) {
+          expect(first.read(authControllerProvider).status, AuthStatus.error);
+          expect(
+            find.text('Kayıtlı oturum silinemedi. Lütfen tekrar giriş yapın.'),
+            findsOneWidget,
+          );
+          expect(await deviceStorage.read(key: _key), api.token);
+        } else {
+          expect(
+            first.read(authControllerProvider).status,
+            AuthStatus.unauthenticated,
+          );
+          expect(await deviceStorage.read(key: _key), isNull);
+          final profilesBeforeRestart = api.profileCount;
+          await tester.pumpWidget(const SizedBox.shrink());
+          first.dispose();
+          final restarted = await start(
+            tester,
+            reuseStorage: true,
+            secureStorage: deviceStorage,
+          );
+          expect(
+            restarted.read(authControllerProvider).status,
+            AuthStatus.unauthenticated,
+          );
+          expect(api.profileCount, profilesBeforeRestart);
+        }
+      },
+    );
+  }
+
+  testWidgets('eski oturumun gecikmiş 401 yanıtı sonraki hesabı kapatmaz', (
+    tester,
+  ) async {
+    final container = await start(tester, stored: true);
+    final pending = Completer<Object>();
+    api.feeds['/requests/open'] = pending.future;
+    final dio = container.read(apiClientProvider);
+    final oldRequest = expectLater(
+      dio.get('/requests/open'),
+      throwsA(isA<DioException>()),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await container.read(authControllerProvider.notifier).logout();
+    await tester.pumpAndSettle();
+    api = _Api(UniqueKey().toString())..profileName = 'İkinci Hesap';
+    dio.httpClientAdapter = api;
+    await submit(tester);
+    pending.complete(401);
+    await tester.pumpAndSettle();
+    await oldRequest;
+    expect(find.text('İkinci Hesap'), findsOneWidget);
+    expect(loginButton, findsNothing);
+    expect(
+      container.read(authControllerProvider).status,
+      AuthStatus.authenticated,
+    );
+    expect(await storage.read(key: _key), api.token);
   });
 
   testWidgets(
@@ -1698,6 +2039,147 @@ void main() {
     api.feeds['/tasks/mine?active_only=false'] = [personalDelivery(status)];
   }
 
+  for (final (path, prepare, perform, writes, onSuccess)
+      in <
+        (
+          String,
+          VoidCallback,
+          Future<Object?> Function(ProviderContainer),
+          int Function(_Api),
+          Map<String, Object>,
+        )
+      >[
+        (
+          '/requests',
+          () => api.role = 'ATTENDANT',
+          (container) => container
+              .read(requestSubmissionProvider.notifier)
+              .submit(
+                const RequestDraft(
+                  latitude: 36.2,
+                  longitude: 36.16,
+                  quantities: {'WATER': 1},
+                  people: 1,
+                  urgency: RequestUrgency.high,
+                  address: 'Test adresi',
+                  description: null,
+                ),
+              ),
+          (client) => client.submissions.length,
+          {'request_id': 42},
+        ),
+        (
+          '/tasks/24/claim',
+          () {
+            api.role = 'VOLUNTEER';
+            api.feeds['/tasks/available'] = [_availableTask(24, 'HIGH')];
+            api.feeds['/tasks/mine'] = [];
+          },
+          (container) =>
+              container.read(volunteerClaimProvider.notifier).claim(24),
+          (client) => client.claimRequests.length,
+          {'delivery_id': 724},
+        ),
+        (
+          '/deliveries/724/cancel',
+          () => personalFixture('ASSIGNED'),
+          (container) => container
+              .read(volunteerLeaveProvider.notifier)
+              .leave(724, 'Test nedeni'),
+          (client) => client.leaveRequests.length,
+          {'ok': true},
+        ),
+      ]) {
+    void respond(_Api client, [Future<Object>? pending]) {
+      final reply = pending ?? Future<Object>.value(onSuccess);
+      client.creationResponse = reply;
+      client.onClaim = (_) => reply;
+      client.onLeave = (_) => reply;
+    }
+
+    testWidgets('oturum değişince bekleyen $path POST isteği gönderilmez', (
+      tester,
+    ) async {
+      prepare();
+      final container = await start(tester, stored: true);
+      final dio = container.read(apiClientProvider);
+      final reached = Completer<void>();
+      final release = Completer<void>();
+      dio.interceptors.insert(
+        0,
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            if (options.method == 'POST' && options.path == path) {
+              reached.complete();
+              await release.future;
+            }
+            handler.next(options);
+          },
+        ),
+      );
+      final previous = api;
+      final old = perform(container);
+      await tester.pumpAndSettle();
+      expect(reached.isCompleted, isTrue);
+      await container.read(authControllerProvider.notifier).logout();
+      await tester.pumpAndSettle();
+      api = _Api(UniqueKey().toString())..profileName = 'Sonraki Hesap';
+      prepare();
+      respond(api);
+      dio.httpClientAdapter = api;
+      await submit(tester);
+      release.complete();
+      await tester.pumpAndSettle();
+      expect(writes(previous), 0);
+      expect(writes(api), 0);
+      expect(await old, isNull);
+      expect(
+        container.read(authControllerProvider).user?.name,
+        'Sonraki Hesap',
+      );
+    });
+
+    for (final unauthorized in [false, true]) {
+      testWidgets(
+        'gönderilmiş $path POST yanıtı çıkıştan sonra yeni oturumu güncellemez (401: $unauthorized)',
+        (tester) async {
+          prepare();
+          final pending = Completer<Object>();
+          final previous = api;
+          respond(previous, pending.future);
+          final container = await start(tester, stored: true);
+          final old = perform(container);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          expect(writes(previous), 1);
+          await container.read(authControllerProvider.notifier).logout();
+          await tester.pumpAndSettle();
+          api = _Api(UniqueKey().toString())..profileName = 'Sonraki Hesap';
+          prepare();
+          container.read(apiClientProvider).httpClientAdapter = api;
+          await submit(tester);
+          final newReads = api.feedCalls.length;
+          expect(container.read(requestSubmissionProvider), isFalse);
+          pending.complete(
+            unauthorized
+                ? path == '/requests'
+                      ? 401
+                      : (401, 'Synthetic expired session')
+                : onSuccess,
+          );
+          await tester.pumpAndSettle();
+          expect(await old, isNull);
+          expect(api.feedCalls, hasLength(newReads));
+          expect(writes(api), 0);
+          expect(
+            container.read(authControllerProvider).user?.name,
+            'Sonraki Hesap',
+          );
+        },
+      );
+    }
+  }
+
   Future<void> openMyDelivery(
     WidgetTester tester, {
     String? historyFilter,
@@ -2179,6 +2661,49 @@ void main() {
   Future<void> waitForStatusCheck(WidgetTester tester) async {
     await tester.pump(const Duration(seconds: 10));
     await tester.pump(const Duration(milliseconds: 350));
+  }
+
+  for (final terminal in ['DELIVERED', 'CANCELLED']) {
+    testWidgets(
+      'bekleyen $terminal yanıtı farklı teslimatın QR ekranına taşınmaz',
+      (tester) async {
+        personalFixture('IN_TRANSIT');
+        final container = await start(tester, stored: true);
+        final router = container.read(appRouterProvider);
+        router.go('/tasks/mine/724/dropoff-qr');
+        await tester.pumpAndSettle();
+        expect(createDropoff, findsOneWidget);
+        final pending = Completer<Object>();
+        api.feeds['/tasks/mine'] = pending.future;
+        final callsBefore = api.taskCalls.length;
+        await waitForStatusCheck(tester);
+        expect(api.taskCalls.skip(callsBefore), ['/tasks/mine']);
+
+        final otherDelivery = {...personalDelivery('IN_TRANSIT'), 'id': 725};
+        api.feeds['/tasks/mine'] = [otherDelivery];
+        api.feeds['/tasks/mine?active_only=false'] = [
+          personalDelivery(terminal),
+          otherDelivery,
+        ];
+        router.go('/tasks/mine/725/dropoff-qr');
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<DropoffQrScreen>(find.byType(DropoffQrScreen))
+              .deliveryId,
+          725,
+        );
+        pending.complete([]);
+        await tester.pumpAndSettle();
+        expect(find.text('Teslimat tamamlandı.'), findsNothing);
+        expect(find.text('Teslimat iptal edildi.'), findsNothing);
+        expect(createDropoff, findsOneWidget);
+        final afterSwitch = api.taskCalls.length;
+        await waitForStatusCheck(tester);
+        await tester.pumpAndSettle();
+        expect(api.taskCalls.skip(afterSwitch), ['/tasks/mine']);
+      },
+    );
   }
 
   for (final (status, message) in [
@@ -4701,6 +5226,51 @@ void main() {
       {'code': 'WATER', 'name': 'Su', 'quantity': 10, 'unit': 'şişe'},
     ],
   };
+
+  testWidgets(
+    'aynı rol tekrar giriş yaptığında bekleyen detay eski hesabın verisini taşımıyor',
+    (tester) async {
+      const path = '/requests/24';
+      final detail = requestDetailProvider(24);
+      api.feeds[path] = {
+        ...requestDetailFixture(24),
+        'contact_name': 'Önceki Hesap İletişimi',
+      };
+      final container = await start(tester, stored: true);
+      final router = container.read(appRouterProvider);
+      router.go(path);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(detail).asData?.value?.contactName,
+        'Önceki Hesap İletişimi',
+      );
+      final paused = container.listen(detail, (_, _) {});
+      paused.pause();
+      addTearDown(paused.close);
+      await container.read(authControllerProvider.notifier).logout();
+      await tester.pumpAndSettle();
+      api = _Api(UniqueKey().toString())..profileName = 'Sonraki Hesap';
+      final pending = Completer<Object>();
+      api.feeds[path] = pending.future;
+      container.read(apiClientProvider).httpClientAdapter = api;
+      await submit(tester);
+      router.go(path);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(container.read(detail).isLoading, isTrue);
+      expect(container.read(detail).value, isNull);
+      expect(find.text('Önceki Hesap İletişimi'), findsNothing);
+      pending.complete({
+        ...requestDetailFixture(24),
+        'contact_name': 'Sonraki Hesap İletişimi',
+      });
+      await tester.pumpAndSettle();
+      expect(
+        container.read(detail).asData?.value?.contactName,
+        'Sonraki Hesap İletişimi',
+      );
+    },
+  );
 
   Finder inRequestFilters(Finder matching) =>
       find.descendant(of: find.byType(RequestFiltersSheet), matching: matching);

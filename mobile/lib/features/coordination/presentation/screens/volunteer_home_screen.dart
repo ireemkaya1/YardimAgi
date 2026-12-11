@@ -25,9 +25,7 @@ class VolunteerHomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(
-      authControllerProvider.select((state) => state.user),
-    );
+    final user = ref.watch(authenticatedUserProvider);
     if (user == null || user.role != UserRole.volunteer) {
       return const SizedBox.shrink();
     }

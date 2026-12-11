@@ -14,9 +14,7 @@ final workRepositoryProvider = Provider(
 
 final workFeedProvider = FutureProvider.autoDispose
     .family<List<WorkItem>, WorkFeed>((ref, feed) {
-      final user = ref.watch(
-        authControllerProvider.select((state) => state.user),
-      );
+      final user = ref.watch(authenticatedUserProvider);
       if (user?.role != feed.role) return const [];
       final cancellation = CancelToken();
       ref.onDispose(cancellation.cancel);
@@ -25,9 +23,7 @@ final workFeedProvider = FutureProvider.autoDispose
 
 final volunteerTasksProvider = FutureProvider.autoDispose
     .family<List<VolunteerTask>, VolunteerTaskFeed>((ref, feed) {
-      final user = ref.watch(
-        authControllerProvider.select((state) => state.user),
-      );
+      final user = ref.watch(authenticatedUserProvider);
       if (user?.role != UserRole.volunteer) return const [];
       final cancellation = CancelToken();
       ref.onDispose(cancellation.cancel);
@@ -38,9 +34,7 @@ final volunteerTasksProvider = FutureProvider.autoDispose
 
 final volunteerCentersProvider =
     FutureProvider.autoDispose<Map<int, VolunteerPickupCenter>>((ref) {
-      final user = ref.watch(
-        authControllerProvider.select((state) => state.user),
-      );
+      final user = ref.watch(authenticatedUserProvider);
       if (user?.role != UserRole.volunteer) return const {};
       final cancellation = CancelToken();
       ref.onDispose(cancellation.cancel);
@@ -49,9 +43,7 @@ final volunteerCentersProvider =
 
 final requestDetailProvider = FutureProvider.autoDispose
     .family<RequestDetail?, int>((ref, id) {
-      final user = ref.watch(
-        authControllerProvider.select((state) => state.user),
-      );
+      final user = ref.watch(authenticatedUserProvider);
       if (user?.role != UserRole.attendant) return null;
       final cancellation = CancelToken();
       ref.onDispose(cancellation.cancel);

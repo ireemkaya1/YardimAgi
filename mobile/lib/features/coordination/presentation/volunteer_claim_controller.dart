@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/api_client.dart';
 import '../../auth/domain/auth_user.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../data/volunteer_task.dart';
@@ -110,16 +111,16 @@ final volunteerClaimProvider =
 class VolunteerClaimController extends Notifier<VolunteerClaimState> {
   @override
   VolunteerClaimState build() {
-    ref.watch(authControllerProvider.select((auth) => auth.user));
+    ref.watch(authenticatedApiSessionProvider);
     return const VolunteerClaimState();
   }
 
   Future<VolunteerClaimResult?> claim(int requestId) async {
-    final auth = ref.read(authControllerProvider);
-    final user = auth.user;
+    final session = ref.read(authenticatedApiSessionProvider);
+    final user = ref.read(authenticatedUserProvider);
     if (state.busy ||
         state.needsVerification ||
-        auth.status != AuthStatus.authenticated ||
+        session == null ||
         user == null ||
         user.role != UserRole.volunteer) {
       return null;
@@ -141,8 +142,8 @@ class VolunteerClaimController extends Notifier<VolunteerClaimState> {
     try {
       final deliveryId = await ref
           .read(workRepositoryProvider)
-          .claimVolunteerTask(requestId);
-      if (!_sameSession(user)) return null;
+          .claimVolunteerTask(requestId, session);
+      if (!isCurrentApiSession(ref, session)) return null;
       ref.invalidate(volunteerTasksProvider(VolunteerTaskFeed.available));
       ref.invalidate(volunteerTasksProvider(VolunteerTaskFeed.active));
       return _complete(requestId, deliveryId);
@@ -150,39 +151,39 @@ class VolunteerClaimController extends Notifier<VolunteerClaimState> {
       final issue = VolunteerClaimIssue.fromError(error);
       if (issue == VolunteerClaimIssue.session) {
         if (!ref.mounted) return null;
-        final current = ref.read(authControllerProvider).user;
-        if (current != null && !identical(current, user)) return null;
-        if (_sameSession(user)) {
+        final current = ref.read(authenticatedUserProvider);
+        if (current != null && !isCurrentApiSession(ref, session)) return null;
+        if (isCurrentApiSession(ref, session)) {
           state = VolunteerClaimState(requestId: requestId, issue: issue);
         }
         return const VolunteerClaimResult.expired();
       }
-      if (!_sameSession(user)) return null;
-      if (issue.refreshRequired) return _verify(user, requestId, issue);
+      if (!isCurrentApiSession(ref, session)) return null;
+      if (issue.refreshRequired) return _verify(session, requestId, issue);
       state = VolunteerClaimState(requestId: requestId, issue: issue);
       return null;
     }
   }
 
   Future<VolunteerClaimResult?> retryVerification() async {
-    final auth = ref.read(authControllerProvider);
-    final user = auth.user;
+    final session = ref.read(authenticatedApiSessionProvider);
+    final user = ref.read(authenticatedUserProvider);
     final requestId = state.requestId;
     final issue = state.issue;
     if (!state.needsVerification ||
         state.busy ||
         requestId == null ||
         issue == null ||
-        auth.status != AuthStatus.authenticated ||
+        session == null ||
         user == null ||
         user.role != UserRole.volunteer) {
       return null;
     }
-    return _verify(user, requestId, issue);
+    return _verify(session, requestId, issue);
   }
 
   Future<VolunteerClaimResult?> _verify(
-    AuthUser user,
+    ApiSession session,
     int requestId,
     VolunteerClaimIssue issue,
   ) async {
@@ -197,7 +198,7 @@ class VolunteerClaimController extends Notifier<VolunteerClaimState> {
         ref.refresh(volunteerTasksProvider(VolunteerTaskFeed.available).future),
         ref.refresh(volunteerTasksProvider(VolunteerTaskFeed.active).future),
       ).wait;
-      if (!_sameSession(user)) return null;
+      if (!isCurrentApiSession(ref, session)) return null;
       final deliveryId = active
           .where(
             (task) =>
@@ -210,7 +211,7 @@ class VolunteerClaimController extends Notifier<VolunteerClaimState> {
       }
       state = VolunteerClaimState(requestId: requestId, issue: issue);
     } catch (_) {
-      if (!_sameSession(user)) return null;
+      if (!isCurrentApiSession(ref, session)) return null;
       state = VolunteerClaimState(
         requestId: requestId,
         issue: issue,
@@ -224,13 +225,6 @@ class VolunteerClaimController extends Notifier<VolunteerClaimState> {
     ref.invalidate(volunteerTasksProvider(VolunteerTaskFeed.history));
     state = VolunteerClaimState(requestId: requestId, deliveryId: deliveryId);
     return VolunteerClaimResult.success(deliveryId);
-  }
-
-  bool _sameSession(AuthUser user) {
-    if (!ref.mounted) return false;
-    final auth = ref.read(authControllerProvider);
-    return auth.status == AuthStatus.authenticated &&
-        identical(auth.user, user);
   }
 }
 

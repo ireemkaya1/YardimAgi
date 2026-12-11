@@ -38,10 +38,11 @@ class WorkRepository {
     return categories.values.toList();
   }
 
-  Future<int> createRequest(RequestDraft draft) async {
+  Future<int> createRequest(RequestDraft draft, ApiSession session) async {
     final response = await _api.post<Map<String, dynamic>>(
       '/requests',
       data: draft.toJson(),
+      options: Options(extra: {expectedApiSession: session}),
     );
     return response.data!['request_id'] as int;
   }
@@ -100,9 +101,10 @@ class WorkRepository {
     };
   }
 
-  Future<int> claimVolunteerTask(int requestId) async {
+  Future<int> claimVolunteerTask(int requestId, ApiSession session) async {
     final response = await _api.post<Map<String, dynamic>>(
       '/tasks/$requestId/claim',
+      options: Options(extra: {expectedApiSession: session}),
     );
     final id = response.data?['delivery_id'];
     if (id is! int || id < 1) {
@@ -111,10 +113,15 @@ class WorkRepository {
     return id;
   }
 
-  Future<void> leaveVolunteerDelivery(int deliveryId, String reason) async {
+  Future<void> leaveVolunteerDelivery(
+    int deliveryId,
+    String reason,
+    ApiSession session,
+  ) async {
     final response = await _api.post<Map<String, dynamic>>(
       '/deliveries/$deliveryId/cancel',
       data: {'reason': reason},
+      options: Options(extra: {expectedApiSession: session}),
     );
     if (response.data?['ok'] != true) {
       throw const FormatException('Cancellation not confirmed');
