@@ -183,7 +183,19 @@ async def chain_audit(user=Depends(require_role("ADMIN")), conn=Depends(get_conn
       null  : bu blok çapalanmamış, hüküm verilemez
     """
     valid = await conn.fetchval("SELECT fn_chain_is_valid()")
-    rows = await conn.fetch("SELECT * FROM v_chain_audit")
+    # v_chain_audit yalnızca current_hash'i ve üç kontrolü veriyor.
+    # Panelde bloğun yapısını göstermek için ham alanlar da lazım:
+    # delivery_hash (veri özeti) ve previous_hash (zincir bağı).
+    # Görünümü değiştirmek yerine blocks tablosuna katılıyoruz -
+    # şema değişmiyor, veritabanı sıfırlaması gerekmiyor.
+    rows = await conn.fetch(
+        """
+        SELECT v.*, b.delivery_hash, b.previous_hash
+          FROM v_chain_audit v
+          JOIN blocks b ON b.block_index = v.block_index
+         ORDER BY v.block_index
+        """
+    )
 
     capalar = {
         a["block_index"]: a

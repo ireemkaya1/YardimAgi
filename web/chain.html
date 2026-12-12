@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blockchain Denetimi · YardımAğı</title>
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+/* ---------------------------------------------------------------
+   BLOCKCHAIN SAYFASININ KENDİ TASARIMI
+
+   DÖRT KONTROL
+   ------------
+   delivery_hash_ok  teslimat kaydı sonradan değişmiş mi
+   link_ok           bir önceki bloğa doğru bağlı mı
+   block_hash_ok     bloğun kendi özeti tutuyor mu
+   anchor_ok         akıllı kontrattaki özetle aynı mı
+
+   Dördüncüsü veritabanının DIŞINA bakıyor. Zincir yeniden hesaplansa
+   bile kontrattaki özet değişmediği için uyuşmaz. 
+   --------------------------------------------------------------- */
+
+/* Üst durum şeridi */
+.chain-strip { display: grid; gap: 12px; margin-bottom: 18px;
+               grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.state-box {
+    background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 15px 17px; box-shadow: var(--shadow);
+    border-left: 4px solid var(--line-strong); transition: border-color .3s, background .3s;
+}
+.state-box .k { font-size: 12px; font-weight: 700; letter-spacing: .3px;
+                text-transform: uppercase; color: var(--text-muted); }
+.state-box .v { font-size: 21px; font-weight: 800; margin-top: 3px; }
+.state-box .sub { font-size: 12px; color: var(--text-muted); margin-top: 2px;
+                  word-break: break-all; }
+.state-box.good { border-left-color: var(--mint); background: #F4FDF7; }
+.state-box.good .v { color: var(--mint); }
+.state-box.bad  { border-left-color: var(--red); background: #FFF6F5; }
+.state-box.bad  .v { color: var(--red); }
+.state-box.wait .v { color: var(--text-muted); }
+
+/* Yatay zincir */
+.chain-scroll {
+    overflow-x: auto; overflow-y: hidden; padding: 26px 4px 20px;
+    background: linear-gradient(180deg, #F2F9F4 0%, #E9F3EC 100%);
+    border: 1px solid var(--line); border-radius: var(--radius);
+}
+.chain-scroll::-webkit-scrollbar { height: 9px; }
+.chain-scroll::-webkit-scrollbar-track { background: #DCE9E1; border-radius: 9px; }
+.chain-scroll::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 9px; }
+.chain-scroll::-webkit-scrollbar-thumb:hover { background: var(--green-light); }
+
+.chain-rail { display: flex; align-items: stretch; padding: 0 20px; min-height: 230px; }
+
+.block {
+    flex: 0 0 236px; background: #fff; border: 2px solid var(--line);
+    border-radius: 15px; padding: 14px; box-shadow: var(--shadow);
+    cursor: pointer; transition: transform .22s, border-color .3s, box-shadow .22s, opacity .3s;
+}
+.block:hover { transform: translateY(-4px); box-shadow: 0 10px 26px rgba(16,38,27,.14); }
+.block.valid   { border-color: #9FDCBB; }
+.block.broken  { border-color: var(--red); background: #FFF8F7; }
+.block.genesis { border-color: var(--green); background: #F3FBF6; }
+
+/* Doğrulama animasyonu: önce soluk bekleme, sonra sonuç */
+.block.pending  { opacity: .34; border-color: var(--line); filter: grayscale(.6); }
+.block.resolved { animation: pop .42s cubic-bezier(.34,1.56,.64,1); }
+.block.shake    { animation: shake .45s ease; }
+@keyframes pop   { 0% { transform: scale(.9); } 55% { transform: scale(1.05); }
+                   100% { transform: scale(1); } }
+@keyframes shake { 0%,100% { transform: translateX(0); }
+                   20% { transform: translateX(-7px); } 40% { transform: translateX(7px); }
+                   60% { transform: translateX(-4px); } 80% { transform: translateX(4px); } }
+
+.block-head { display: flex; justify-content: space-between; align-items: center;
+              margin-bottom: 9px; }
+.block-no { background: var(--green); color: #fff; font-weight: 800; font-size: 13px;
+            padding: 3px 11px; border-radius: 999px; }
+.block.broken .block-no { background: var(--red); }
+.block-time { font-size: 11px; color: var(--text-muted); }
+
+.block-hash {
+    font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 11px;
+    background: #F2F7F4; border: 1px solid #E2EDE6; border-radius: 7px;
+    padding: 6px 8px; word-break: break-all; line-height: 1.45; margin-bottom: 9px;
+}
+.block.broken .block-hash { background: #FDEEEC; border-color: #F5D5D1; }
+
+.block-delivery { font-size: 12px; color: var(--text-muted); margin-bottom: 9px; }
+.block-delivery b { color: var(--text); }
+
+.check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
+.check { display: flex; align-items: center; gap: 5px; font-size: 11px;
+         color: var(--text-muted); }
+.led { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+       background: #CFDDD4; transition: background .3s; }
+.led.on   { background: #12B76A; }
+.led.off  { background: var(--red); }
+.led.idle { background: #CFDDD4; }
+
+.anchor-tag { margin-top: 10px; padding: 6px 9px; border-radius: 8px; font-size: 11px;
+              display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.anchor-tag.ok     { background: var(--mint-bg); color: var(--mint); }
+.anchor-tag.none   { background: var(--grey-bg); color: var(--grey); }
+.anchor-tag.broken { background: var(--red-bg);  color: var(--red); }
+
+/* Bloklar arası bağ */
+.link { flex: 0 0 48px; display: flex; align-items: center; justify-content: center;
+        position: relative; }
+.link .wire { width: 100%; height: 3px; background: #A9D4BC; border-radius: 3px;
+              transition: background .3s; }
+.link .ring { position: absolute; width: 26px; height: 26px; border-radius: 50%;
+              background: #fff; border: 3px solid #A9D4BC; display: flex;
+              align-items: center; justify-content: center; transition: border-color .3s; }
+.link .ring svg { width: 13px; height: 13px; color: var(--green-light); }
+.link.cut .wire     { background: var(--red); }
+.link.cut .ring     { border-color: var(--red); animation: blink 1.1s infinite; }
+.link.cut .ring svg { color: var(--red); }
+.link.pending .wire { background: #D3E2D9; }
+.link.pending .ring { border-color: #D3E2D9; }
+@keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+.scroll-hint { text-align: center; font-size: 12px; color: var(--text-muted);
+               margin-top: 10px; display: flex; align-items: center;
+               justify-content: center; gap: 7px; }
+.scroll-hint svg { width: 15px; height: 15px; animation: nudge 1.5s ease-in-out infinite; }
+@keyframes nudge { 0%,100% { transform: translateX(0); } 50% { transform: translateX(5px); } }
+
+.legend { display: grid; gap: 10px;
+          grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+.legend > div { background: #F6FAF7; border: 1px solid var(--line);
+                border-radius: 11px; padding: 12px; }
+.legend b { font-size: 13px; display: block; margin-bottom: 3px; }
+.legend span { font-size: 12.5px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="sidebar"></aside>
+
+  <main class="content">
+    <div class="page-head">
+      <h1>Blockchain Kayıtları ve Bütünlük Denetimi</h1>
+      <p>Her teslim onayı zincire bir blok yazar, blok özeti ayrıca akıllı kontrata
+         çapalanır. Aşağıdaki şerit kayıtların sonradan değiştirilip
+         değiştirilmediğini gösterir.</p>
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/shell.js"></script>
+<script>
+Shell.init(async (host) => {
+    host.innerHTML = UI.loading();
+    const data = await API.chain();
+    const blocks = data.blocks || [];
+    const unanchored = blocks.filter(b => !b.anchored);
+
+    /* Üst şerit. real=false ise doğrulama animasyonu sırasındaki
+       "bekliyor" hali. */
+    function strip(real) {
+        const c = data.chain || {};
+        const box = (k, v, sub, cls) => `
+            <div class="state-box ${cls}">
+              <div class="k">${k}</div><div class="v">${v}</div>
+              ${sub ? `<div class="sub">${sub}</div>` : ''}
+            </div>`;
+
+        if (!real) {
+            return box('Zincir bütünlüğü', 'Bekliyor', 'doğrulanmadı', 'wait') +
+                   box('Çapa tutarlılığı', 'Bekliyor', 'doğrulanmadı', 'wait') +
+                   box('Blok sayısı', blocks.length, 'başlangıç bloğu dahil', '') +
+                   box('Akıllı kontrat', c.chain_id ? 'Zincir ' + c.chain_id : '—',
+                       c.contract ? UI.shortHash(c.contract, 10, 6) : 'çapalama kapalı', '');
+        }
+        return (
+            box('Zincir bütünlüğü', data.valid ? 'Geçerli' : 'BOZUK',
+                data.valid ? 'tüm bağlar ve özetler tutuyor' : 'en az bir kayıt değişmiş',
+                data.valid ? 'good' : 'bad') +
+            box('Çapa tutarlılığı',
+                !data.anchoring_enabled ? 'Kapalı' : (data.anchors_valid ? 'Tutarlı' : 'UYUŞMUYOR'),
+                !data.anchoring_enabled ? 'blockchain bağlantısı yok'
+                    : (data.anchors_valid ? 'kontrattaki özetlerle aynı'
+                                          : 'kontrattaki özetle farklı'),
+                !data.anchoring_enabled ? '' : (data.anchors_valid ? 'good' : 'bad')) +
+            box('Blok sayısı', blocks.length, 'başlangıç bloğu dahil', '') +
+            box('Akıllı kontrat', c.chain_id ? 'Zincir ' + c.chain_id : '—',
+                c.contract ? UI.shortHash(c.contract, 10, 6) : 'çapalama kapalı', '')
+        );
+    }
+
+    function rail() {
+        if (!blocks.length) return UI.empty('Zincirde blok yok');
+
+        return blocks.map((b, i) => {
+            const isGenesis = b.block_index === 0;
+            const sound = b.delivery_hash_ok !== false && b.link_ok !== false &&
+                          b.block_hash_ok !== false && b.anchor_ok !== false;
+
+            const connector = i === 0 ? '' : `
+                <div class="link ${b.link_ok === false ? 'cut' : ''}">
+                  <div class="wire"></div>
+                  <div class="ring">${UI.icon(b.link_ok === false ? 'warn' : 'chain', 13)}</div>
+                </div>`;
+
+            const led = (v) =>
+                `<span class="led ${v === true ? 'on' : v === false ? 'off' : 'idle'}"></span>`;
+
+            const anchorTag = b.anchor_ok === true
+                ? `<div class="anchor-tag ok">${UI.icon('shield', 13)} Çapa doğrulandı</div>`
+                : b.anchor_ok === false
+                ? `<div class="anchor-tag broken">${UI.icon('warn', 13)} ÇAPA UYUŞMUYOR</div>`
+                : b.anchored
+                ? `<div class="anchor-tag none">${UI.icon('chain', 13)} Çapalı · doğrulanmadı</div>`
+                : `<div class="anchor-tag none">${UI.icon('chain', 13)} Çapasız</div>`;
+
+            return connector + `
+              <div class="block ${isGenesis ? 'genesis' : (sound ? 'valid' : 'broken')}"
+                   data-block="${b.block_index}">
+                <div class="block-head">
+                  <span class="block-no">${isGenesis ? 'BAŞLANGIÇ' : '#' + b.block_index}</span>
+                  <span class="block-time">${UI.formatDate(b.block_timestamp)}</span>
+                </div>
+                <div class="block-hash">${UI.shortHash(b.current_hash, 20, 12)}</div>
+                <div class="block-delivery">${b.delivery_id
+                    ? 'Teslimat <b>#TS-' + b.delivery_id + '</b>'
+                    : '<span class="muted">teslimat kaydı yok</span>'}</div>
+                <div class="check-grid">
+                  <span class="check">${led(b.delivery_hash_ok)} Teslimat özeti</span>
+                  <span class="check">${led(b.link_ok)} Bağ</span>
+                  <span class="check">${led(b.block_hash_ok)} Blok özeti</span>
+                  <span class="check">${led(b.anchor_ok)} Çapa</span>
+                </div>
+                ${anchorTag}
+              </div>`;
+        }).join('');
+    }
+
+    host.innerHTML = `
+      <div class="chain-strip" id="strip">${strip(true)}</div>
+
+      <div class="card">
+        <div class="row between">
+          <h3 style="font-size:17px">Zincir şeridi
+            <span class="muted" style="font-weight:600">· ${blocks.length} blok</span></h3>
+          <div class="row">
+            <button class="btn" id="verify">${UI.icon('shield', 16)} Zinciri doğrula</button>
+            <button class="btn secondary" id="refresh">${UI.icon('refresh', 16)} Tazele</button>
+          </div>
+        </div>
+
+        <div class="chain-scroll mt" id="scroll">
+          <div class="chain-rail" id="rail">${rail()}</div>
+        </div>
+        ${blocks.length > 3 ? `
+          <div class="scroll-hint">
+            <span>Zincirin tamamını görmek için yana kaydırın</span>${UI.icon('arrow', 15)}
+          </div>` : ''}
+      </div>
+
+      <div class="card">
+        <h3>Çapasız bloklar</h3>
+        <p class="desc">
+          Başlangıç bloğu şema kurulurken yazılıyor ve teslimat akışından geçmiyor.
+          Teslim onayı sırasında zincire ulaşılamadıysa o blok da çapasız kalır.
+          Sonradan çapalamak güvenliği zayıflatmaz: çapa bloğun özeti üzerine atılır,
+          özet zaten değişmez.</p>
+        ${unanchored.length
+          ? `<p>Çapasız <b>${unanchored.length}</b> blok var:
+               <span class="mono">${unanchored.map(b => '#' + b.block_index).join(', ')}</span></p>
+             <div class="row mt">
+               <button class="btn" id="anchor" ${data.anchoring_enabled ? '' : 'disabled'}>
+                 ${UI.icon('chain', 16)} Eksikleri çapala</button>
+               ${data.anchoring_enabled ? '' : `<span class="muted small">
+                 Çapalama kapalı: .env içinde CHAIN_RPC_URL ve CHAIN_CONTRACT_ADDRESS yok.</span>`}
+             </div>`
+          : '<p class="muted">Tüm bloklar çapalanmış.</p>'}
+        <div id="anchor-result"></div>
+      </div>`;
+
+    document.getElementById('refresh')
+        .addEventListener('click', () => location.reload());
+
+    /*--- Doğrulama animasyonu ---*/
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    let busy = false;
+
+    async function reveal(withVerdict) {
+        if (busy) return;
+        busy = true;
+
+        const scroll = document.getElementById('scroll');
+        const cards = [...document.querySelectorAll('.block')];
+        const links = [...document.querySelectorAll('.link')];
+        if (!cards.length) { busy = false; return; }
+
+        const btn = document.getElementById('verify');
+        const original = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = 'Doğrulanıyor…';
+
+        // Az blok varsa daha yavaş: iki bloklu zincirde animasyon
+        // göz kırpması gibi geçmesin.
+        const step = cards.length <= 3 ? 620 : cards.length <= 8 ? 380 : 240;
+
+        document.getElementById('strip').innerHTML = strip(false);
+        cards.forEach(c => { c.classList.add('pending');
+                             c.classList.remove('resolved', 'shake'); });
+        links.forEach(l => l.classList.add('pending'));
+        await wait(420);
+
+        let anyBroken = false;
+        for (let i = 0; i < cards.length; i++) {
+            const c = cards[i];
+            scroll.scrollTo({ left: Math.max(0, c.offsetLeft - 60), behavior: 'smooth' });
+            if (i > 0 && links[i - 1]) links[i - 1].classList.remove('pending');
+
+            c.classList.remove('pending');
+            const broken = c.classList.contains('broken');
+            c.classList.add(broken ? 'shake' : 'resolved');
+            if (broken) anyBroken = true;
+            await wait(broken ? step + 320 : step);
+        }
+
+        await wait(300);
+        document.getElementById('strip').innerHTML = strip(true);
+        btn.disabled = false;
+        btn.innerHTML = original;
+        busy = false;
+
+        if (!withVerdict) return;
+
+        if (anyBroken || data.valid === false) {
+            UI.bad('Zincir doğrulaması BAŞARISIZ: en az bir kayıt değiştirilmiş.');
+        } else if (data.anchoring_enabled && data.anchors_valid === false) {
+            UI.bad('Zincir kendi içinde tutarlı ama kontrattaki özetle uyuşmuyor.');
+        } else {
+            UI.ok('Zincir doğrulandı: tüm bloklar tutarlı.');
+        }
+    }
+
+    document.getElementById('verify').addEventListener('click', () => reveal(true));
+
+    // Sayfa açılır açılmaz zincir kendini kuruyor.
+    reveal(false);
+
+    /* --- Eksikleri çapala --------------------------------------- */
+    const anchorBtn = document.getElementById('anchor');
+    if (anchorBtn) anchorBtn.addEventListener('click', async (e) => {
+        e.target.disabled = true;
+        e.target.textContent = 'Çapalanıyor… (işlem onayı bekleniyor)';
+        try {
+            const res = await API.anchorMissing();
+            document.getElementById('anchor-result').innerHTML = `
+              <div class="mt">
+                ${UI.infoRow('Çapalanan blok', res.capalanan_sayisi)}
+                ${(res.capalananlar || []).map(x => UI.infoRow('#' + x.block_index,
+                    '<span class="mono">' + UI.shortHash(x.tx_hash, 14, 8) + '</span>')).join('')}
+                ${(res.hatalar || []).map(x => UI.infoRow('#' + x.block_index,
+                    '<span style="color:var(--red)">' + UI.escape(x.hata) + '</span>')).join('')}
+              </div>`;
+            UI.ok(res.capalanan_sayisi + ' blok çapalandı');
+            setTimeout(() => location.reload(), 1600);
+        } catch (err) {
+            UI.showError(err);
+            e.target.disabled = false;
+            e.target.textContent = 'Tekrar dene';
+        }
+    });
+
+    /* --- Bloğa tıklayınca ayrıntı ------------------------------- */
+    document.getElementById('rail').addEventListener('click', (e) => {
+        const el = e.target.closest('.block');
+        if (!el) return;
+        const b = blocks.find(x => x.block_index === Number(el.dataset.block));
+        if (!b) return;
+
+        const mark = (v) => v === true ? '<span class="badge open">Tamam</span>'
+                         : v === false ? '<span class="badge critical">BOZUK</span>'
+                         : '<span class="badge grey">Hüküm yok</span>';
+
+        UI.modal(b.block_index === 0 ? 'Başlangıç bloğu' : 'Blok #' + b.block_index, `
+            ${UI.infoRow('Blok numarası', b.block_index)}
+            ${UI.infoRow('Yazılma zamanı', UI.formatDate(b.block_timestamp))}
+            ${UI.infoRow('Teslimat', b.delivery_id ? '#TS-' + b.delivery_id : '—')}
+
+            <label class="label mt">Veri özeti — teslimat içeriğinin SHA-256'sı</label>
+            <input type="text" class="mono" readonly value="${UI.escape(b.delivery_hash || '—')}"
+                   style="width:100%" onclick="this.select()">
+
+            <label class="label mt">Önceki bloğun özeti — zincir bağı</label>
+            <input type="text" class="mono" readonly value="${UI.escape(b.previous_hash || '—')}"
+                   style="width:100%" onclick="this.select()">
+            ${b.block_index === 0 ? `<p class="muted small" style="margin-top:6px">
+                Başlangıç bloğunun öncesi yok; bağ alanı 64 sıfırla dolduruluyor.</p>` : ''}
+
+            <label class="label mt">Bu bloğun özeti (SHA-256)</label>
+            <input type="text" class="mono" readonly value="${UI.escape(b.current_hash)}"
+                   style="width:100%" onclick="this.select()">
+            <p class="muted small" style="margin-top:6px">
+                Bu değer dört girdiden üretiliyor: blok numarası, veri özeti,
+                önceki bloğun özeti ve zaman damgası. Bir sonraki bloğun
+                "önceki" alanına bu yazılıyor.</p>
+            <div class="mt">
+              ${UI.infoRow('Teslimat özeti', mark(b.delivery_hash_ok))}
+              ${UI.infoRow('Önceki bloğa bağ', mark(b.link_ok))}
+              ${UI.infoRow('Blok özeti', mark(b.block_hash_ok))}
+              ${UI.infoRow('Kontrattaki çapa', mark(b.anchor_ok))}
+              ${UI.infoRow('Çapa durumu', b.anchored
+                  ? '<span class="badge open">Çapalı</span>'
+                  : '<span class="badge grey">Çapasız</span>')}
+              ${b.chain_id ? UI.infoRow('Zincir numarası', b.chain_id) : ''}
+            </div>
+            ${b.tx_hash ? `
+              <label class="label mt">İşlem numarası (tx hash)</label>
+              <input type="text" class="mono" readonly value="${UI.escape(b.tx_hash)}"
+                     style="width:100%" onclick="this.select()">` : ''}
+            ${b.anchor_error ? `<p class="muted small mt">
+                Not: ${UI.escape(b.anchor_error)} — çapa doğrulanamadı,
+                "bozuk" demek yanlış alarm olurdu.</p>` : ''}
+        `, '540px');
+    });
+});
+</script>
+</body>
+</html>
