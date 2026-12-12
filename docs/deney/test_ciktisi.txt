@@ -1,0 +1,42 @@
+test_bozuk_token_reddedilir (test_api.TestKimlik.test_bozuk_token_reddedilir) ... ok
+test_dogru_bilgiyle_giris (test_api.TestKimlik.test_dogru_bilgiyle_giris) ... ok
+test_merkez_listesi_girissiz_acik (test_api.TestKimlik.test_merkez_listesi_girissiz_acik) ... ok
+test_olmayan_hesap_reddedilir (test_api.TestKimlik.test_olmayan_hesap_reddedilir) ... ok
+test_tokensiz_istek_reddedilir (test_api.TestKimlik.test_tokensiz_istek_reddedilir) ... ok
+test_yanlis_sifre_reddedilir (test_api.TestKimlik.test_yanlis_sifre_reddedilir) ... ok
+test_kaybolan_pickup_tokeni_yenilenir (test_api.TestQRYenileme.test_kaybolan_pickup_tokeni_yenilenir) ... ok
+test_01_talep_acilir (test_api.TestTeslimatDongusu.test_01_talep_acilir) ... ok
+test_02_eslestirme_merkez_bulur (test_api.TestTeslimatDongusu.test_02_eslestirme_merkez_bulur) ... ok
+test_03_gonullu_gorevi_ustlenir (test_api.TestTeslimatDongusu.test_03_gonullu_gorevi_ustlenir) ... ok
+test_04_ikinci_gonullu_ayni_gorevi_alamaz (test_api.TestTeslimatDongusu.test_04_ikinci_gonullu_ayni_gorevi_alamaz) ... ok
+test_05_gonullu_paket_hazirlayamaz (test_api.TestTeslimatDongusu.test_05_gonullu_paket_hazirlayamaz) ... ok
+test_06_baska_merkezin_gorevlisi_hazirlayamaz (test_api.TestTeslimatDongusu.test_06_baska_merkezin_gorevlisi_hazirlayamaz) ... ok
+test_07_merkez_gorevlisi_hazirlar (test_api.TestTeslimatDongusu.test_07_merkez_gorevlisi_hazirlar) ... ok
+test_08_ikinci_hazirlama_reddedilir (test_api.TestTeslimatDongusu.test_08_ikinci_hazirlama_reddedilir) ... ok
+test_09_onizleme_tokeni_tuketmez (test_api.TestTeslimatDongusu.test_09_onizleme_tokeni_tuketmez) ... ok
+test_10_onizleme_kisisel_veri_sizdirmaz (test_api.TestTeslimatDongusu.test_10_onizleme_kisisel_veri_sizdirmaz) ... ok
+test_11_baska_gonullu_tokeni_onizleyemez (test_api.TestTeslimatDongusu.test_11_baska_gonullu_tokeni_onizleyemez) ... ok
+test_12_yanlis_teslimat_numarasi_yakalanir (test_api.TestTeslimatDongusu.test_12_yanlis_teslimat_numarasi_yakalanir) ... ok
+test_13_yanlis_denemeden_sonra_token_hala_gecerli (test_api.TestTeslimatDongusu.test_13_yanlis_denemeden_sonra_token_hala_gecerli) ... ok
+test_14_kullanilmis_token_tekrar_okutulamaz (test_api.TestTeslimatDongusu.test_14_kullanilmis_token_tekrar_okutulamaz) ... ok
+test_15_cikaran_kisi_onaylayamaz (test_api.TestTeslimatDongusu.test_15_cikaran_kisi_onaylayamaz) ... ok
+test_16_confirm_yanlis_teslimat_numarasini_yakalar (test_api.TestTeslimatDongusu.test_16_confirm_yanlis_teslimat_numarasini_yakalar) ... ok
+test_17_gorevli_teslimi_onaylar (test_api.TestTeslimatDongusu.test_17_gorevli_teslimi_onaylar) ... ok
+test_18_kullanilmis_dropoff_tekrar_onaylanamaz (test_api.TestTeslimatDongusu.test_18_kullanilmis_dropoff_tekrar_onaylanamaz) ... ok
+test_admin_kullanici_listesini_gorebilir (test_api.TestYetki.test_admin_kullanici_listesini_gorebilir) ... ok
+test_gonullu_acik_talepleri_goremez (test_api.TestYetki.test_gonullu_acik_talepleri_goremez) ... ok
+test_gonullu_kullanici_listesini_goremez (test_api.TestYetki.test_gonullu_kullanici_listesini_goremez) ... ok
+test_gonullu_talep_acamaz (test_api.TestYetki.test_gonullu_talep_acamaz) ... ok
+test_gonullu_yonetim_ozetini_goremez (test_api.TestYetki.test_gonullu_yonetim_ozetini_goremez) ... ok
+test_gonulluye_acik_olan_kendi_gorev_listesi (test_api.TestYetki.test_gonulluye_acik_olan_kendi_gorev_listesi) ... ok
+test_gorevli_acik_talepleri_gorebilir (test_api.TestYetki.test_gorevli_acik_talepleri_gorebilir) ... ok
+test_capalama_acikken_bloklar_capalanir (test_api.TestZincir.test_capalama_acikken_bloklar_capalanir) ... ok
+test_gonullu_zinciri_goremez (test_api.TestZincir.test_gonullu_zinciri_goremez) ... ok
+test_her_blok_dogrulanir (test_api.TestZincir.test_her_blok_dogrulanir) ... ok
+test_teslimat_blok_yazdirir (test_api.TestZincir.test_teslimat_blok_yazdirir) ... ok
+test_zincir_gecerli (test_api.TestZincir.test_zincir_gecerli) ... ok
+
+----------------------------------------------------------------------
+Ran 37 tests in 1.578s
+
+OK

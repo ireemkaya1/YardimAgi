@@ -83,25 +83,41 @@ async def my_tasks(
 @router.get("/centers/{center_id}/deliveries", summary="Merkezin teslimat kuyruğu")
 async def center_deliveries(
     center_id: int,
+    history: bool = False,
     user=Depends(require_role("ATTENDANT", "ADMIN")),
     conn=Depends(get_conn),
 ):
     """
     Görevlinin ekranı: hangi paket hazırlanmayı bekliyor, hangisi yolda.
 
+    history=true ile TAMAMLANMIŞ teslimatlar dönüyor (teslim edilen ve
+    iptal edilen). Varsayılan hâlâ aktif liste; eski çağrılar değişmiyor.
+
+    İki liste ayrı tutuluyor çünkü ekrandaki soru farklı: aktif listede
+    "nerede kaldı", geçmişte "ne oldu". Sıralama da buna göre - aktifte
+    aciliyet, geçmişte en yeni önce.
+
     Gönüllüye KAPALI: yanıt gönüllü telefonunu (volunteer_phone) içeriyor
     ve her merkezin kuyruğu sorgulanabiliyor. Gönüllü kendi görevini
     /tasks/mine ile görüyor.
     """
-    rows = await conn.fetch(
+    if history:
+        sorgu = """
+            SELECT * FROM v_delivery_detail
+             WHERE center_id = $1
+               AND status IN ('DELIVERED','CANCELLED')
+             ORDER BY COALESCE(delivered_at, assigned_at) DESC
+             LIMIT 100
         """
-        SELECT * FROM v_delivery_detail
-         WHERE center_id = $1
-           AND status IN ('ASSIGNED','PREPARING','IN_TRANSIT')
-         ORDER BY urgency DESC, assigned_at
-        """,
-        center_id,
-    )
+    else:
+        sorgu = """
+            SELECT * FROM v_delivery_detail
+             WHERE center_id = $1
+               AND status IN ('ASSIGNED','PREPARING','IN_TRANSIT')
+             ORDER BY urgency DESC, assigned_at
+        """
+
+    rows = await conn.fetch(sorgu, center_id)
     return [dict(r) for r in rows]
 
 

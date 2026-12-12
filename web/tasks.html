@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Görevler ve Paket Hazırlama · YardımAğı</title>
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+/* ---------------------------------------------------------------
+   GÖREVLER SAYFASININ KENDİ TASARIMI
+
+   Burada iş bir AKIŞ: üstlenildi → hazırlanıyor → yolda. Liste
+   yerine üç sütunlu pano kullanıldı; görevli hangi aşamada kaç
+   paket olduğunu saymadan görüyor ve kart soldan sağa ilerliyor.
+
+   Sunumda da işe yarıyor: paket hazırlandığında kart gözle görülür
+   biçimde bir sonraki sütuna geçiyor.
+   --------------------------------------------------------------- */
+
+.tasks-toolbar { display: flex; justify-content: space-between; align-items: flex-end;
+                 gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+
+/* Üç sütun gözle ayrılsın diye aralarında ok işaretleri var ve her
+   sütunun üstünde kendi rengi duruyor. Sütunlar boşken bile pano
+   olduğu belli olsun: stok ekranındaki kart ızgarasıyla
+   karıştırılmasın. */
+.board { display: grid; gap: 0; align-items: stretch;
+         grid-template-columns: 1fr 34px 1fr 34px 1fr; }
+@media (max-width: 1050px) {
+    .board { grid-template-columns: 1fr; gap: 12px; }
+    .board-arrow { display: none; }
+}
+
+.board-arrow { display: flex; align-items: center; justify-content: center;
+               color: var(--line-strong); }
+.board-arrow svg { width: 20px; height: 20px; }
+
+.column { background: #F1F7F3; border: 1px solid var(--line);
+          border-radius: var(--radius); padding: 0 13px 13px;
+          min-height: 260px; overflow: hidden; }
+.column-stripe { height: 4px; margin: 0 -13px 13px; }
+.column.assigned  .column-stripe { background: var(--blue); }
+.column.preparing .column-stripe { background: var(--amber); }
+.column.transit   .column-stripe { background: var(--green-light); }
+
+.column-head { display: flex; align-items: center; justify-content: space-between;
+               margin-bottom: 12px; padding: 0 3px; }
+.column-head .title { font-size: 11.5px; font-weight: 800; letter-spacing: .6px;
+                      text-transform: uppercase; color: var(--text-muted); }
+.column-head .count { background: var(--green); color: #fff;
+                      border-radius: 999px; min-width: 24px; text-align: center;
+                      padding: 2px 9px; font-size: 12px; font-weight: 800; }
+.column-head .count.zero { background: #CFDDD4; color: var(--text-muted); }
+
+.task-card {
+    background: #fff; border: 1px solid var(--line); border-radius: var(--radius-sm);
+    padding: 13px; margin-bottom: 10px; box-shadow: var(--shadow);
+}
+.task-card:last-child { margin-bottom: 0; }
+.task-card.urgent { border-left: 3px solid var(--red); }
+
+.task-top { display: flex; justify-content: space-between; align-items: center;
+            gap: 8px; margin-bottom: 6px; }
+.task-no { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px;
+           font-weight: 700; color: var(--green); }
+.task-address { font-size: 14.5px; font-weight: 700; line-height: 1.3; margin-bottom: 7px; }
+.task-items { font-size: 12.5px; color: var(--text-muted); margin-bottom: 9px; }
+.task-volunteer { display: flex; align-items: center; gap: 7px; font-size: 12.5px;
+                  color: var(--text-muted); padding-top: 9px;
+                  border-top: 1px solid #EEF4F0; margin-bottom: 10px; }
+.task-volunteer b { color: var(--text); }
+.task-card .btn { width: 100%; justify-content: center; }
+
+.column-empty { text-align: center; padding: 22px 10px; color: var(--text-muted);
+                font-size: 13px; }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="sidebar"></aside>
+
+  <main class="content">
+    <div class="page-head">
+      <h1>Üstlenilmiş Görevler ve Paket Hazırlama</h1>
+      <p>Gönüllünün üstlendiği görevler aşamalarına göre dizili.</p>
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/qr.js"></script>
+<script>
+Shell.init(async (host) => {
+    host.innerHTML = `
+      <div class="tasks-toolbar">
+        <div>
+          <label class="label">Merkez</label>
+          <div class="center-tabs" id="centers"></div>
+        </div>
+        <button class="btn secondary" id="refresh">${UI.icon('refresh', 16)} Tazele</button>
+      </div>
+      <div id="board"></div>`;
+
+    let centerId = await Shell.centerTabs('centers', (id) => {
+        centerId = id; load();
+    });
+
+    document.getElementById('refresh').addEventListener('click', load);
+
+    // Sütunlar: durum kodu, başlık, CSS sınıfı
+    const COLUMNS = [
+        ['ASSIGNED',   'Üstlenildi',   'assigned'],
+        ['PREPARING',  'Hazırlanıyor', 'preparing'],
+        ['IN_TRANSIT', 'Yolda',        'transit'],
+    ];
+
+    function card(d) {
+        return `
+          <div class="task-card ${d.urgency === 'CRITICAL' ? 'urgent' : ''}">
+            <div class="task-top">
+              <span class="task-no">#TS-${d.id}</span>
+              ${UI.urgencyBadge(d.urgency)}
+            </div>
+            <div class="task-address">${UI.escape(d.address || 'Adres yok')}</div>
+            <div class="task-items">${UI.itemList(d.items, 3)}</div>
+            <div class="task-volunteer">
+              ${UI.icon('person', 15)}
+              <span><b>${UI.escape(d.volunteer_name || 'Atanmamış')}</b></span>
+            </div>
+            ${d.status === 'ASSIGNED'
+              ? `<button class="btn small" data-prepare="${d.id}">Paketi hazırla</button>`
+              : `<button class="btn small secondary" data-qr="${d.id}">
+                   ${UI.icon('qr', 15)} QR göster / yenile</button>`}
+          </div>`;
+    }
+
+    async function load() {
+        const board = document.getElementById('board');
+        board.innerHTML = UI.loading();
+        try {
+            const rows = await API.centerDeliveries(centerId);
+            const arrow = `<div class="board-arrow">${UI.icon('arrow', 20)}</div>`;
+
+            board.innerHTML = `<div class="board">` + COLUMNS.map(([code, title, cls]) => {
+                const list = rows.filter(d => d.status === code);
+                return `
+                  <div class="column ${cls}">
+                    <div class="column-stripe"></div>
+                    <div class="column-head">
+                      <span class="title">${title}</span>
+                      <span class="count ${list.length ? '' : 'zero'}">${list.length}</span>
+                    </div>
+                    ${list.length ? list.map(card).join('')
+                                  : '<div class="column-empty">Bu aşamada görev yok</div>'}
+                  </div>`;
+            // Sütunlar arasına ok: akışın yönü belli olsun.
+            }).join(arrow) + `</div>`;
+        } catch (e) { Shell.errorCard(board, e); }
+    }
+
+    document.getElementById('board').addEventListener('click', async (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+
+        if (b.dataset.prepare) {
+            b.disabled = true; b.textContent = 'Hazırlanıyor…';
+            try {
+                const id = Number(b.dataset.prepare);
+                const data = await API.prepare(id);
+                await QR.show(id, data, load);
+            } catch (err) { UI.showError(err); load(); }
+        }
+
+        if (b.dataset.qr) QR.reissueModal(Number(b.dataset.qr), load);
+    });
+
+    load();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Genel Bakış · YardımAğı</title>
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+/* ---------------------------------------------------------------
+   GENEL BAKIŞ SAYFASININ KENDİ TASARIMI
+
+   Bu ekranın işi tek bakışta durum vermek. Bu yüzden tablo yok:
+   büyük rakamlar, sonra iki geniş panel. Rakamlar mobil ana
+   sayfadaki kutucuklarla aynı dili kullanıyor.
+   --------------------------------------------------------------- */
+
+.stat-grid {
+    display: grid; gap: 13px; margin-bottom: 20px;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+}
+.stat {
+    background: #DFEFE5; border-radius: var(--radius); padding: 17px;
+    display: flex; gap: 13px; align-items: center;
+}
+.stat.alert { background: var(--red-bg); }
+.stat.info  { background: var(--blue-bg); }
+.stat .stat-icon {
+    width: 46px; height: 46px; border-radius: 13px; background: rgba(255,255,255,.75);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    color: var(--green);
+}
+.stat.alert .stat-icon { color: var(--red); }
+.stat.info  .stat-icon { color: var(--blue); }
+.stat .stat-label { font-size: 13.5px; font-weight: 600; }
+.stat .stat-value { font-size: 29px; font-weight: 800; line-height: 1.05; }
+.stat.alert .stat-value { color: var(--red); }
+
+.panels { display: grid; gap: 14px;
+          grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+
+/* Zincir panelinin altındaki tek cümlelik sonuç rozeti */
+.verdict {
+    margin-top: 14px; padding: 15px; border-radius: var(--radius-sm);
+    text-align: center; font-weight: 800; font-size: 16px;
+}
+.verdict.good    { background: var(--mint-bg); color: var(--mint); }
+.verdict.bad     { background: var(--red-bg);  color: var(--red); }
+.verdict.neutral { background: var(--grey-bg); color: var(--grey); }
+
+.shortcuts { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; }
+.shortcut {
+    display: flex; flex-direction: column; gap: 9px; padding: 15px;
+    border: 1px solid var(--line); border-radius: var(--radius-sm);
+    text-decoration: none; color: var(--text); background: #FBFDFC;
+    transition: border-color .15s, transform .15s;
+}
+.shortcut:hover { border-color: var(--green); transform: translateY(-2px); }
+.shortcut svg { color: var(--green); }
+.shortcut b { font-size: 14px; }
+.shortcut span { font-size: 12.5px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="sidebar"></aside>
+
+  <main class="content">
+    <div class="page-head">
+      <h1>Genel Bakış</h1>
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/shell.js"></script>
+<script>
+/* Sayfanın kendi mantığı. Başka sayfa bu koda dokunmuyor. */
+Shell.init(async (host) => {
+    host.innerHTML = UI.loading();
+
+    // İki isteği paralel atıyoruz. Zincir okunamazsa sayfa yine
+    // açılsın diye catch ile null'a düşürüyoruz.
+    const [d, chain] = await Promise.all([
+        API.dashboard(),
+        API.chain().catch(() => null),
+    ]);
+
+    // Alan adları v_admin_dashboard görünümünden birebir alındı.
+    const stats = [
+        ['Açık Talepler',    d.requests_open,         'list',   ''],
+        ['Acil Bekleyen',    d.urgent_waiting,        'warn',   'alert'],
+        ['Yoldaki Teslimat', d.deliveries_in_transit, 'truck',  'info'],
+        ['Kritik Stok',      d.low_stock_items,       'box',    ''],
+        ['Eşleşmiş Talep',   d.requests_matched,      'arrow',  ''],
+        ['Bugün Teslim',     d.delivered_today,       'box',    ''],
+        ['Aktif Gönüllü',    d.active_volunteers,     'person', ''],
+        ['Zincir Uzunluğu',  d.chain_length,          'chain',  'info'],
+    ];
+
+    // Zincirin tek cümlelik sonucu: dört durumdan biri.
+    let verdict = ['neutral', 'Zincir bilgisi okunamadı'];
+    if (chain) {
+        if (!chain.valid)                    verdict = ['bad', 'ZİNCİR BOZUK'];
+        else if (!chain.anchoring_enabled)   verdict = ['neutral', 'Zincir geçerli · çapalama kapalı'];
+        else if (!chain.anchors_valid)       verdict = ['bad', 'ÇAPALAR UYUŞMUYOR'];
+        else                                 verdict = ['good', 'Zincir doğrulandı'];
+    }
+
+    const shortcuts = [
+        ['requests.html', 'list',  'Talepler',  'Eşleştir, analiz et, merkezi reddet'],
+        ['stock.html',    'box',   'Stok',      'Merkez stoğunu gör ve giriş yap'],
+        ['tasks.html',    'truck', 'Paketleme', 'Paketi hazırla, QR üret'],
+        ['chain.html',    'chain', 'Zincir',    'Bütünlük denetimi ve çapalama'],
+    ];
+
+    host.innerHTML = `
+      <div class="stat-grid">
+        ${stats.map(([label, value, ic, cls]) => `
+          <div class="stat ${cls}">
+            <div class="stat-icon">${UI.icon(ic, 24)}</div>
+            <div>
+              <div class="stat-label">${label}</div>
+              <div class="stat-value">${value ?? 0}</div>
+            </div>
+          </div>`).join('')}
+      </div>
+
+      <div class="panels">
+        <div class="card">
+          <h3>Zincir durumu</h3>
+          <p class="desc">Teslimat kayıtlarının bütünlüğü.</p>
+          ${chain ? `
+            ${UI.infoRow('Blok sayısı', chain.blocks.length)}
+            ${UI.infoRow('Zincir içi tutarlılık', chain.valid
+                ? '<span class="badge open">Geçerli</span>'
+                : '<span class="badge critical">BOZUK</span>')}
+            ${UI.infoRow('Çapalama', chain.anchoring_enabled
+                ? '<span class="badge open">Açık</span>'
+                : '<span class="badge grey">Kapalı</span>')}
+            ${chain.anchoring_enabled ? UI.infoRow('Kontratla uyum', chain.anchors_valid
+                ? '<span class="badge open">Tutarlı</span>'
+                : '<span class="badge critical">UYUŞMUYOR</span>') : ''}
+          ` : ''}
+          <div class="verdict ${verdict[0]}">${verdict[1]}</div>
+          <div class="mt">
+            <a class="btn secondary" href="chain.html">Zincir denetimine git</a>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Hızlı erişim</h3>
+          <p class="desc">Sunumda en çok kullanılan ekranlar.</p>
+          <div class="shortcuts">
+            ${shortcuts.map(([href, ic, title, text]) => `
+              <a class="shortcut" href="${href}">
+                ${UI.icon(ic, 22)}
+                <div><b>${title}</b><br><span>${text}</span></div>
+              </a>`).join('')}
+          </div>
+        </div>
+      </div>`;
+});
+</script>
+</body>
+</html>

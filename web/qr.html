@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR Göster ve Yenile · YardımAğı</title>
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+/* ---------------------------------------------------------------
+   QR SAYFASININ KENDİ TASARIMI
+
+   Bu ekranın tek işi var: bir kareyi okunabilir biçimde göstermek.
+
+   Sağda ayrı sütun: elindeki QR'ın hangi teslimata ait olduğunu
+   TÜKETMEDEN sorgulama. Onaylamadan önce ne onaylandığını görmek
+   için - yanlış paketi teslim etmeyi önleyen kontrol.
+   --------------------------------------------------------------- */
+
+.qr-layout { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; align-items: start; }
+@media (max-width: 980px) { .qr-layout { grid-template-columns: 1fr; } }
+
+/* Sol: koyu panel */
+.qr-panel {
+    background: linear-gradient(165deg, #0E7A50 0%, var(--green) 50%, #063826 100%);
+    border-radius: var(--radius); padding: 24px; color: #fff;
+    box-shadow: 0 10px 34px rgba(8,74,47,.26);
+}
+.qr-panel h3 { font-size: 17px; font-weight: 800; margin-bottom: 4px; }
+.qr-panel .desc { font-size: 13px; color: rgba(255,255,255,.78); margin-bottom: 18px; }
+.qr-panel label.label { color: rgba(255,255,255,.8); }
+.qr-panel input[type=number] {
+    width: 100%; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.26);
+    color: #fff; margin-bottom: 14px;
+}
+.qr-panel input::placeholder { color: rgba(255,255,255,.5); }
+.qr-panel .btn {
+    width: 100%; justify-content: center; background: #fff; color: var(--green);
+    border-color: #fff; font-weight: 700;
+}
+.qr-panel .btn:hover:not(:disabled) { background: #E8F3EC; }
+
+.qr-stage {
+    background: #fff; border-radius: 14px; padding: 18px; margin-bottom: 16px;
+    min-height: 262px; display: flex; align-items: center; justify-content: center;
+    text-align: center;
+}
+.qr-stage .waiting { color: var(--text-muted); font-size: 13.5px; padding: 20px; }
+.qr-stage .waiting svg { width: 46px; height: 46px; opacity: .28; margin-bottom: 10px; }
+
+.qr-token {
+    margin-top: 14px; background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.2);
+    border-radius: 10px; padding: 11px;
+}
+.qr-token label { font-size: 11.5px; font-weight: 700; text-transform: uppercase;
+                  letter-spacing: .4px; color: rgba(255,255,255,.72); display: block;
+                  margin-bottom: 5px; }
+.qr-token input {
+    width: 100%; background: transparent; border: none; color: #fff;
+    font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12px; padding: 0;
+}
+.qr-token input:focus { outline: none; }
+.qr-warn { font-size: 12px; color: rgba(255,255,255,.74); margin-top: 9px; line-height: 1.45; }
+
+/* Sağ: inceleme sütunu */
+.inspect-result { margin-top: 14px; }
+.inspect-verdict {
+    padding: 13px; border-radius: var(--radius-sm); margin-bottom: 12px;
+    font-weight: 700; text-align: center;
+}
+.inspect-verdict.usable   { background: var(--mint-bg); color: var(--mint); }
+.inspect-verdict.unusable { background: var(--red-bg);  color: var(--red); }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="sidebar"></aside>
+
+  <main class="content">
+    <div class="page-head">
+      <h1>QR Kodu Göster ve Yenile</h1>
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/qr.js"></script>
+<script>
+Shell.init(async (host) => {
+    host.innerHTML = `
+      <div class="qr-layout">
+
+        <section class="qr-panel">
+          <h3>QR üret / yenile</h3>
+          <p class="desc">
+            Yeni token üretildiği anda eski token geçersiz olur.
+            İki geçerli QR aynı anda var olmaz.</p>
+
+          <div class="qr-stage" id="stage">
+            <div class="waiting">
+              ${UI.icon('qr', 46)}
+              <div>Teslimat numarası girip <b>QR üret</b> deyin.</div>
+            </div>
+          </div>
+
+          <label class="label">Teslimat numarası</label>
+          <input type="number" id="delivery-id" min="1" placeholder="örn. 14">
+          <button class="btn" id="create">QR üret</button>
+
+          <div id="token-area"></div>
+        </section>
+
+        <section class="card">
+          <h3>QR incele</h3>
+          <p class="desc">
+            Token'ı tüketmeden hangi teslimata ait olduğunu gösterir. </p>
+
+          <label class="label">Token</label>
+          <input type="text" id="token" class="mono" placeholder="QR içeriğini yapıştırın"
+                 style="width:100%">
+          <div class="row mt">
+            <button class="btn secondary" id="inspect">İncele</button>
+          </div>
+          <div class="inspect-result" id="inspect-result"></div>
+        </section>
+      </div>`;
+
+    const stage = document.getElementById('stage');
+    const tokenArea = document.getElementById('token-area');
+
+    document.getElementById('create').addEventListener('click', async (e) => {
+        const id = Number(document.getElementById('delivery-id').value);
+        if (!id) return UI.bad('Teslimat numarası girin');
+
+        e.target.disabled = true;
+        e.target.textContent = 'Üretiliyor…';
+        stage.innerHTML = '<div class="waiting">Üretiliyor…</div>';
+        tokenArea.innerHTML = '';
+
+        try {
+            const data = await API.reissueToken(id);
+            stage.innerHTML = '<div id="qr-target"></div>';
+            await QR.render(document.getElementById('qr-target'), data.token);
+
+            const purpose = data.purpose === 'PICKUP' ? 'PICKUP · Merkezden çıkış'
+                                                      : 'DROPOFF · Teslim onayı';
+            tokenArea.innerHTML = `
+              <div class="qr-token">
+                <label>#TS-${id} · ${UI.escape(purpose)}</label>
+                <input type="text" readonly value="${UI.escape(data.token)}"
+                       onclick="this.select()">
+              </div>
+              <p class="qr-warn">
+                Bu değer yalnızca şimdi görünüyor. Veritabanında yalnızca özeti
+                saklanıyor, ham hali hiçbir yerde tutulmuyor.</p>`;
+            UI.ok('Yeni QR üretildi, eskisi geçersiz');
+
+        } catch (err) {
+            UI.showError(err);
+            stage.innerHTML = `<div class="waiting">${UI.escape(err.message)}</div>`;
+        } finally {
+            e.target.disabled = false;
+            e.target.textContent = 'QR üret';
+        }
+    });
+
+    document.getElementById('inspect').addEventListener('click', async (e) => {
+        const token = document.getElementById('token').value.trim();
+        if (!token) return UI.bad('Token girin');
+
+        const out = document.getElementById('inspect-result');
+        out.innerHTML = UI.loading();
+        e.target.disabled = true;
+
+        try {
+            const r = await API.inspectToken(token);
+            out.innerHTML = `
+              <div class="inspect-verdict ${r.is_usable ? 'usable' : 'unusable'}">
+                ${r.is_usable ? 'Bu QR kullanılabilir'
+                              : 'Kullanılamaz · ' + UI.escape(r.problem || '')}
+              </div>
+              ${UI.infoRow('Teslimat', '#TS-' + r.delivery_id)}
+              ${UI.infoRow('Amaç', '<span class="badge blue">' + UI.escape(r.purpose) + '</span>')}
+              ${UI.infoRow('Teslimat durumu', UI.statusBadge(r.delivery_status))}
+              ${UI.infoRow('Merkez', UI.escape(r.center_name || '-'))}
+              ${UI.infoRow('Teslim adresi', UI.escape(r.address || '-'))}
+              ${UI.infoRow('Kalemler', UI.itemList(r.items))}
+              ${UI.infoRow('Gönüllü', UI.escape(r.volunteer_name || '-'))}
+              ${UI.infoRow('Geçerlilik', UI.formatDate(r.expires_at))}`;
+        } catch (err) {
+            out.innerHTML = `<div class="inspect-verdict unusable">${UI.escape(err.message)}</div>`;
+        } finally { e.target.disabled = false; }
+    });
+});
+</script>
+</body>
+</html>

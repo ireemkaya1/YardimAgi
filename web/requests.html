@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talepler ve Eşleştirme · YardımAğı</title>
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+/* ---------------------------------------------------------------
+   TALEPLER SAYFASININ KENDİ TASARIMI
+
+   Burada bilerek tablo kullanılmadı. Mobil uygulamadaki talep
+   listesi kart dilinde; yönetici aynı kaydı iki arayüzde görecek,
+   ikisi birbirine benzesin diye kart yapısı korundu.
+
+   Her kart: solda yuvarlatılmış simge kutusu, üstte numara ve
+   aciliyet rozeti, ortada adres ve kalemler, altta işlem düğmeleri.
+   --------------------------------------------------------------- */
+
+.toolbar {
+    display: flex; gap: 12px; align-items: center; justify-content: space-between;
+    flex-wrap: wrap; margin-bottom: 16px;
+}
+.filters { display: flex; gap: 7px; flex-wrap: wrap; }
+.filter {
+    padding: 8px 15px; border-radius: 999px; border: 1px solid var(--line);
+    background: #fff; color: var(--text-muted); font-size: 13.5px; font-weight: 600;
+    font-family: inherit; cursor: pointer;
+}
+.filter.active { background: var(--green); border-color: var(--green); color: #fff; }
+.filter .count { opacity: .75; font-weight: 500; }
+
+.request-list { display: grid; gap: 12px; }
+
+.request-card {
+    background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 16px; box-shadow: var(--shadow); display: flex; gap: 14px;
+    transition: border-color .15s;
+}
+.request-card:hover { border-color: var(--line-strong); }
+.request-card.urgent { border-left: 4px solid var(--red); }
+
+.request-icon {
+    width: 46px; height: 46px; border-radius: 13px; background: #E3F1E8;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0; color: var(--green);
+}
+.request-body { flex: 1; min-width: 0; }
+
+.request-top { display: flex; align-items: center; gap: 10px; margin-bottom: 4px;
+               flex-wrap: wrap; }
+.request-no { font-family: "SF Mono", Menlo, Consolas, monospace;
+              font-size: 13px; font-weight: 700; color: var(--green); }
+.request-address { font-size: 16px; font-weight: 700; line-height: 1.3; margin-bottom: 7px; }
+
+.item-tags { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.item-tag {
+    background: #F2F8F4; border: 1px solid #E2EDE6; border-radius: 8px;
+    padding: 4px 10px; font-size: 12.5px; color: var(--text);
+}
+
+.request-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    flex-wrap: wrap; padding-top: 11px; border-top: 1px solid #EEF4F0;
+}
+.request-meta { display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+                font-size: 12.5px; color: var(--text-muted); }
+.request-meta .matched { color: var(--text); font-weight: 600; }
+.request-actions { display: flex; gap: 8px; }
+
+/* Analiz penceresi içindeki merkez satırları */
+.analysis-row {
+    display: flex; align-items: center; gap: 12px; padding: 11px;
+    border: 1px solid var(--line); border-radius: var(--radius-sm); margin-bottom: 8px;
+}
+.analysis-row.eligible { border-color: #9FDCBB; background: #F6FDF9; }
+.analysis-row.rejected { border-color: #E9B5B0; background: #FFF7F6; }
+.analysis-row .distance {
+    font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 13px;
+    font-weight: 700; min-width: 64px;
+}
+.analysis-row .name { flex: 1; font-weight: 600; }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="sidebar"></aside>
+
+  <main class="content">
+    <div class="page-head">
+      <h1>Yardım Talepleri ve Merkez Eşleştirme</h1>
+      <p>Eşleşmemiş talepte <b>Eşleştir</b>, eşleşmiş talepte <b>Analiz</b> ve
+         <b>Merkezi reddet</b> kullanılır.</p>
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/shell.js"></script>
+<script>
+Shell.init(async (host) => {
+    host.innerHTML = UI.loading();
+    let requests = await API.openRequests();
+
+    let filter = 'all';
+    let search = '';
+
+    function filtered() {
+        return requests.filter(r => {
+            if (filter === 'unmatched' && r.match_id)  return false;
+            if (filter === 'matched'   && !r.match_id) return false;
+            if (filter === 'urgent' && !['CRITICAL', 'HIGH'].includes(r.urgency)) return false;
+            if (!search) return true;
+            return String(r.id).includes(search) ||
+                   (r.address || '').toLocaleLowerCase('tr').includes(search);
+        });
+    }
+
+    function cards(list) {
+        if (!list.length) return UI.empty('Bu süzgece uyan talep yok');
+
+        return `<div class="request-list">` + list.map(r => `
+          <div class="request-card ${r.urgency === 'CRITICAL' ? 'urgent' : ''}">
+            <div class="request-icon">${UI.icon('box', 23)}</div>
+
+            <div class="request-body">
+              <div class="request-top">
+                <span class="request-no">#TA-${r.id}</span>
+                ${UI.urgencyBadge(r.urgency)}
+                ${UI.statusBadge(r.status)}
+              </div>
+
+              <div class="request-address">${UI.escape(r.address || 'Adres belirtilmemiş')}</div>
+
+              <div class="item-tags">
+                ${(r.items || []).map(x => `
+                  <span class="item-tag">${UI.escape(x.category_name)} ·
+                    <b>${UI.escape(x.quantity)}</b> ${UI.escape(x.unit || '')}</span>`).join('')
+                  || '<span class="muted small">Kalem yok</span>'}
+              </div>
+
+              <div class="request-foot">
+                <div class="request-meta">
+                  <span>${r.people_number || '?'} kişi</span>
+                  <span>${UI.formatDate(r.created_at)}</span>
+                  ${r.matched_center_name
+                    ? `<span class="matched">${UI.escape(r.matched_center_name)}
+                        ${r.matched_distance_km != null
+                          ? '· ' + Number(r.matched_distance_km).toFixed(1) + ' km' : ''}</span>`
+                    : '<span>Merkez atanmadı</span>'}
+                </div>
+
+                <div class="request-actions">
+                  ${r.match_id
+                    ? `<button class="btn small secondary" data-analysis="${r.id}">Analiz</button>
+                       <button class="btn small danger" data-reject="${r.id}">Merkezi reddet</button>`
+                    : `<button class="btn small secondary" data-analysis="${r.id}">Analiz</button>
+                       <button class="btn small" data-match="${r.id}">Eşleştir</button>`}
+                </div>
+              </div>
+            </div>
+          </div>`).join('') + `</div>`;
+    }
+
+    function draw() {
+        const count = (f) => requests.filter(r =>
+            f === 'all' ? true :
+            f === 'unmatched' ? !r.match_id :
+            f === 'matched' ? !!r.match_id :
+            ['CRITICAL', 'HIGH'].includes(r.urgency)).length;
+
+        host.innerHTML = `
+          <div class="toolbar">
+            <div class="filters">
+              ${[['all','Tümü'],['unmatched','Eşleşmemiş'],
+                 ['matched','Eşleşmiş'],['urgent','Acil']].map(([key, label]) =>
+                `<button class="filter ${filter === key ? 'active' : ''}" data-filter="${key}">
+                   ${label} <span class="count">${count(key)}</span></button>`).join('')}
+            </div>
+            <input type="search" id="search" placeholder="Adres veya numara ara…"
+                   value="${UI.escape(search)}" style="min-width:250px">
+          </div>
+          ${cards(filtered())}`;
+
+        document.getElementById('search').addEventListener('input', (e) => {
+            search = e.target.value.toLocaleLowerCase('tr');
+            const pos = e.target.selectionStart;
+            draw();
+            // Sayfa yeniden çizildiği için imleç konumunu geri koyuyoruz,
+            // yoksa her harfte kutunun sonuna atlıyor.
+            const again = document.getElementById('search');
+            again.focus();
+            again.setSelectionRange(pos, pos);
+        });
+    }
+
+    async function refresh() {
+        requests = await API.openRequests();
+        draw();
+    }
+
+    host.addEventListener('click', async (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+
+        if (b.dataset.filter) { filter = b.dataset.filter; return draw(); }
+
+        if (b.dataset.match) {
+            const id = Number(b.dataset.match);
+            b.disabled = true; b.textContent = 'Eşleştiriliyor…';
+            try {
+                const res = await API.runMatching(id);
+                // Uygun merkez bulunamaması hata değil, normal bir sonuç:
+                // talebin bütün kalemlerini karşılayan merkez olmayabilir.
+                UI.notify(res.matched
+                    ? `#TA-${id} eşleşti · ${Number(res.distance_km).toFixed(1)} km`
+                    : `#TA-${id} için tüm kalemleri karşılayan merkez yok. Talep açık kaldı.`,
+                    res.matched ? 'ok' : '');
+                await refresh();
+            } catch (err) { UI.showError(err); await refresh(); }
+        }
+
+        if (b.dataset.reject) {
+            const id = Number(b.dataset.reject);
+            b.disabled = true; b.textContent = 'Reddediliyor…';
+            try {
+                const res = await API.rejectMatch(id);
+                UI.ok(res.matched
+                    ? 'Merkez reddedildi, yeni merkez atandı'
+                    : 'Merkez reddedildi, uygun başka merkez yok');
+                await refresh();
+            } catch (err) { UI.showError(err); await refresh(); }
+        }
+
+        if (b.dataset.analysis) showAnalysis(Number(b.dataset.analysis));
+    });
+
+    async function showAnalysis(id) {
+        const body = UI.modal(`#TA-${id} · Eşleştirme analizi`, UI.loading(), '640px');
+        try {
+            const rows = await API.matchingAnalysis(id);
+            body.innerHTML = `
+              <p class="muted small" style="margin-bottom:14px">
+                Eşleştirme, talebin <b>bütün</b> kalemlerini karşılayabilen merkezler
+                arasından en yakınını seçiyor. Kısmi karşılama kabul edilmiyor:
+                yarım paket, afetzede için ikinci bir yolculuk demek.</p>
+
+              ${rows.map(r => `
+                <div class="analysis-row ${r.is_rejected ? 'rejected'
+                                           : r.is_eligible ? 'eligible' : ''}">
+                  <span class="distance">${r.distance_km != null
+                      ? Number(r.distance_km).toFixed(1) + ' km' : '—'}</span>
+                  <span class="name">${UI.escape(r.center_name)}</span>
+                  <span>${r.is_rejected
+                      ? '<span class="badge critical">Reddedildi</span>'
+                      : r.is_eligible
+                        ? '<span class="badge open">Uygun</span>'
+                        : '<span class="badge grey">Stok yetersiz</span>'}</span>
+                </div>
+                ${Array.isArray(r.missing) && r.missing.length ? `
+                  <p class="muted small" style="margin:-4px 0 10px 12px">
+                    Eksik: ${UI.itemList(r.missing)}</p>` : ''}`).join('')}`;
+        } catch (err) {
+            body.innerHTML = `<p class="muted">${UI.escape(err.message)}</p>`;
+        }
+    }
+
+    draw();
+});
+</script>
+</body>
+</html>

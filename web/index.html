@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YardımAğı · Yönetici Girişi</title>
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+/* ---------------------------------------------------------------
+   GİRİŞ EKRANININ KENDİ DÜZELTMESİ
+
+   style.css'in sonundaki genel input kuralı (input[type=email] ...)
+   buradaki alanların sol boşluğunu eziyordu ve yazı ikonun altında
+   kalıyordu. Şifre alanı etkilenmiyordu çünkü input[type=password]
+   o listede yok - bu yüzden hata yalnızca e-postada görünüyordu.
+
+   Kural burada, sayfanın kendi <style> bloğunda duruyor: hem seçici
+   daha güçlü, hem de <link>'ten sonra geldiği için her durumda
+   kazanıyor.
+   --------------------------------------------------------------- */
+.login-card .field input {
+    width: 100%;
+    padding: 15px 15px 15px 46px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    font-size: 15px;
+    background: #FCFDFC;
+}
+.login-card .field input:focus {
+    outline: none;
+    border-color: var(--green);
+    background: #fff;
+}
+</style>
+</head>
+<body class="login-page">
+
+<div class="login-wrap">
+
+  <div class="login-logo">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6"
+         stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 10.5c0-1.4 1.1-2.5 2.5-2.5S17 9.1 17 10.5c0 2.2-3.2 4-5 5.3
+               -1.8-1.3-5-3.1-5-5.3C7 9.1 8.1 8 9.5 8S12 9.1 12 10.5z"/>
+      <path d="M3 15l4.5 3.6c.5.4 1.1.6 1.8.6H16c1.1 0 2-.9 2-2"/>
+    </svg>
+  </div>
+
+  <div class="login-title">YardımAğı</div>
+  <div class="login-sub">Yönetici Erişim Ekranı</div>
+
+  <div class="login-card">
+    <h2>Giriş Yap</h2>
+    <p class="desc">Bu ekran yalnızca yöneticilere açıktır. Saha görevlileri ve
+       gönüllüler mobil uygulamayı kullanır.</p>
+
+    <div class="error-box" id="error"></div>
+
+    <form id="form" autocomplete="on">
+      <div class="field">
+        <span class="field-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 4h16v16H4z"/><path d="M22 6l-10 7L2 6"/>
+          </svg>
+        </span>
+        <input type="email" id="email" placeholder="E-posta" required
+               autocomplete="username">
+      </div>
+
+      <div class="field">
+        <span class="field-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 11h14v10H5z"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          </svg>
+        </span>
+        <input type="password" id="password" placeholder="Şifre" required
+               autocomplete="current-password">
+      </div>
+
+      <button type="submit" class="submit" id="submit">Giriş Yap</button>
+    </form>
+
+  </div>
+</div>
+
+<script src="js/api.js"></script>
+<script>
+const errorBox = document.getElementById('error');
+const submit   = document.getElementById('submit');
+
+function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.classList.add('visible');
+}
+
+// Oturum süresi dolduğunda api.js buraya ?expired=1 ile yönlendiriyor.
+if (new URLSearchParams(location.search).has('expired')) {
+    showError('Oturumunuz sona erdi, tekrar giriş yapın.');
+}
+
+// Geçerli token varsa doğrudan panele geç.
+if (API.token()) location.replace('dashboard.html');
+
+document.getElementById('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errorBox.classList.remove('visible');
+    submit.disabled = true;
+    submit.textContent = 'Giriş yapılıyor…';
+
+    const email = document.getElementById('email').value.trim();
+
+    try {
+        const data = await API.login(email, document.getElementById('password').value);
+
+        // Panel yalnızca yöneticiye açık. Rol kontrolünü burada da
+        // yapıyoruz ki görevli yanlışlıkla boş bir ekrana düşmesin.
+        // Asıl koruma backend'de: uç noktalar zaten 403 veriyor.
+        if (data.role !== 'ADMIN') {
+            showError('Bu panel yalnızca yöneticilere açık. ' +
+                      'Saha görevlisi ve gönüllü mobil uygulamayı kullanır.');
+            return;
+        }
+
+        API.setToken(data.access_token);
+        API.setUser({ id: data.user_id, name: data.full_name, role: data.role, email });
+        location.href = 'dashboard.html';
+
+    } catch (err) {
+        showError(err.status === 401
+            ? 'E-posta veya şifre hatalı.'
+            : (err.message || 'Giriş yapılamadı.'));
+    } finally {
+        submit.disabled = false;
+        submit.textContent = 'Giriş Yap';
+    }
+});
+</script>
+</body>
+</html>
