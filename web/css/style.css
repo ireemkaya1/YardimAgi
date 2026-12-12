@@ -55,7 +55,7 @@ body {
 .login-card .desc { color: var(--text-muted); margin-bottom: 22px; font-size: 14px; }
 
 .field { position: relative; margin-bottom: 14px; }
-.field input {
+.login-card .field input {
     width: 100%; padding: 15px 15px 15px 46px;
     border: 1px solid var(--line); border-radius: 14px;
     font-size: 15px; font-family: inherit; background: #FCFDFC; color: var(--text);
