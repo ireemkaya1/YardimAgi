@@ -10,6 +10,12 @@
 /* ---------------------------------------------------------------
    BLOCKCHAIN SAYFASININ KENDİ TASARIMI
 
+   Sunumun can alıcı ekranı. Zincir yatay bir şerit olarak çiziliyor;
+   "Zinciri doğrula" düğmesi blokları soldan sağa tek tek açıyor,
+   böylece izleyici her bloğun ayrı ayrı denetlendiğini görüyor.
+   Bozuk blok kırmızıya dönüp sarsılıyor, ondan sonraki halka kırık
+   çiziliyor.
+
    DÖRT KONTROL
    ------------
    delivery_hash_ok  teslimat kaydı sonradan değişmiş mi
@@ -17,8 +23,14 @@
    block_hash_ok     bloğun kendi özeti tutuyor mu
    anchor_ok         akıllı kontrattaki özetle aynı mı
 
+   İlk üçü veritabanının KENDİ İÇİNDE hesaplanıyor. Bir şeyin
+   değiştiğini söylerler, ama yeterince yetkili biri kaydı değiştirip
+   zinciri baştan hesaplarsa üçü de yeniden "tamam" görünür - özet
+   üretmek için anahtar gerekmiyor.
+
    Dördüncüsü veritabanının DIŞINA bakıyor. Zincir yeniden hesaplansa
-   bile kontrattaki özet değişmediği için uyuşmaz. 
+   bile kontrattaki özet değişmediği için uyuşmaz. Sunumdaki iki
+   aşamalı kurcalama gösterimi tam olarak bu farkı anlatıyor.
    --------------------------------------------------------------- */
 
 /* Üst durum şeridi */
@@ -159,7 +171,15 @@ Shell.init(async (host) => {
     host.innerHTML = UI.loading();
     const data = await API.chain();
     const blocks = data.blocks || [];
-    const unanchored = blocks.filter(b => !b.anchored);
+    /* Çapalanması gereken bloklar KONTRATIN durumuna göre belirleniyor,
+       veritabanındaki makbuza göre değil.
+
+       b.anchored yalnızca "veritabanında makbuz var mı" diyor. Hardhat
+       yeniden kurulduğunda makbuz duruyor ama kontrat boş: anchored
+       true, anchor_state 'kontratta_yok'. Eski süzgeç (!b.anchored) bu
+       blokları atlıyor ve "Eksikleri çapala" düğmesi hiç çıkmıyordu. */
+    const CAPALANACAK = ['capalanmamis', 'kontratta_yok'];
+    const unanchored = blocks.filter(b => CAPALANACAK.includes(b.anchor_state));
 
     /* Üst şerit. real=false ise doğrulama animasyonu sırasındaki
        "bekliyor" hali. */
@@ -182,12 +202,27 @@ Shell.init(async (host) => {
             box('Zincir bütünlüğü', data.valid ? 'Geçerli' : 'BOZUK',
                 data.valid ? 'tüm bağlar ve özetler tutuyor' : 'en az bir kayıt değişmiş',
                 data.valid ? 'good' : 'bad') +
+            // Üç ayrı sonuç: uyuşmazlık (kurcalama), bekleyen blok
+            // (henüz çapalanmamış), tam tutarlı. Ortadaki durum
+            // eskiden "UYUŞMUYOR" görünüyordu ve yanlış alarm veriyordu.
             box('Çapa tutarlılığı',
-                !data.anchoring_enabled ? 'Kapalı' : (data.anchors_valid ? 'Tutarlı' : 'UYUŞMUYOR'),
+                !data.anchoring_enabled ? 'Kapalı'
+                    : !data.anchors_valid ? 'UYUŞMUYOR'
+                    : data.anchors_pending ? 'Eksik çapa'
+                    : 'Tutarlı',
+                // Sayılar eski bir backend yanıtında bulunmayabilir;
+                // o durumda "undefined" yazmasın diye yoklanıyor.
                 !data.anchoring_enabled ? 'blockchain bağlantısı yok'
-                    : (data.anchors_valid ? 'kontrattaki özetlerle aynı'
-                                          : 'kontrattaki özetle farklı'),
-                !data.anchoring_enabled ? '' : (data.anchors_valid ? 'good' : 'bad')) +
+                    : !data.anchors_valid
+                        ? (data.anchors_mismatched
+                            ? data.anchors_mismatched + ' blok kontratla farklı'
+                            : 'kontrattaki özetle farklı')
+                    : data.anchors_pending
+                        ? data.anchors_pending + ' blok bu kontrata çapalanmamış'
+                        : 'kontrattaki özetlerle aynı',
+                !data.anchoring_enabled ? ''
+                    : !data.anchors_valid ? 'bad'
+                    : data.anchors_pending ? '' : 'good') +
             box('Blok sayısı', blocks.length, 'başlangıç bloğu dahil', '') +
             box('Akıllı kontrat', c.chain_id ? 'Zincir ' + c.chain_id : '—',
                 c.contract ? UI.shortHash(c.contract, 10, 6) : 'çapalama kapalı', '')
@@ -211,13 +246,28 @@ Shell.init(async (host) => {
             const led = (v) =>
                 `<span class="led ${v === true ? 'on' : v === false ? 'off' : 'idle'}"></span>`;
 
-            const anchorTag = b.anchor_ok === true
-                ? `<div class="anchor-tag ok">${UI.icon('shield', 13)} Çapa doğrulandı</div>`
-                : b.anchor_ok === false
-                ? `<div class="anchor-tag broken">${UI.icon('warn', 13)} ÇAPA UYUŞMUYOR</div>`
-                : b.anchored
-                ? `<div class="anchor-tag none">${UI.icon('chain', 13)} Çapalı · doğrulanmadı</div>`
-                : `<div class="anchor-tag none">${UI.icon('chain', 13)} Çapasız</div>`;
+            // Beş ayrı durum. "Çapalanmamış" ile "uyuşmuyor" bilerek
+            // ayrıldı: ilki eksik iş, ikincisi kurcalama işareti.
+            const DURUM = {
+                dogrulandi:    ['ok',     'shield', 'Çapa doğrulandı'],
+                uyusmuyor:     ['broken', 'warn',   'ÇAPA UYUŞMUYOR'],
+                kontratta_yok: ['none',   'chain',  'Kontratta kayıt yok'],
+                capalanmamis:  ['none',   'chain',  'Çapalanmamış'],
+                dogrulanamadi: ['none',   'chain',  'Doğrulanamadı'],
+                kapali:        ['none',   'chain',  'Çapalama kapalı'],
+            };
+            const [sinif, ik, metin] = DURUM[b.anchor_state] || DURUM.capalanmamis;
+
+            // Blok başka bir ağda çapalıysa söyle: "eski ağda vardı,
+            // bu ağda yok" bilgisi sorun gidermeyi kolaylaştırıyor.
+            const eski = (b.other_chains || []).length
+                ? `<div class="anchor-tag none" style="margin-top:4px">
+                     ${UI.icon('warn', 13)} Eski ağda çapalı:
+                     ${b.other_chains.join(', ')}</div>`
+                : '';
+
+            const anchorTag =
+                `<div class="anchor-tag ${sinif}">${UI.icon(ik, 13)} ${metin}</div>` + eski;
 
             return connector + `
               <div class="block ${isGenesis ? 'genesis' : (sound ? 'valid' : 'broken')}"
@@ -265,9 +315,8 @@ Shell.init(async (host) => {
 
       <div class="card">
         <h3>Çapasız bloklar</h3>
-        <p class="desc">
-          Başlangıç bloğu şema kurulurken yazılıyor ve teslimat akışından geçmiyor.
-          Teslim onayı sırasında zincire ulaşılamadıysa o blok da çapasız kalır.
+        <p class="desc">Kanıt
+          kontratta olduğu için bu liste kontrata sorularak çıkarılıyor.
           Sonradan çapalamak güvenliği zayıflatmaz: çapa bloğun özeti üzerine atılır,
           özet zaten değişmez.</p>
         ${unanchored.length
@@ -281,12 +330,25 @@ Shell.init(async (host) => {
              </div>`
           : '<p class="muted">Tüm bloklar çapalanmış.</p>'}
         <div id="anchor-result"></div>
+      </div>
+
+      <div class="card">
+        <h3>Kontroller ne anlama geliyor</h3>
+        <div class="legend mt">
+          <div><b>Teslimat özeti</b><span>Teslimat kaydı yazıldıktan sonra değiştirilmiş mi.
+               Kalem, merkez, gönüllü, zaman — hepsi özete dahil.</span></div>
+          <div><b>Bağ</b><span>Blok bir öncekinin özetini taşıyor mu. Ortadaki bir kayıt
+               değişirse bu bağ kopar.</span></div>
+          <div><b>Blok özeti</b><span>Bloğun kendi özeti içeriğiyle tutuyor mu.</span></div>
+          <div><b>Çapa</b><span>Akıllı kontrattaki özetle aynı mı.
+               <b>Veritabanının dışına bakan tek kontrol budur</b> — zincir baştan
+               hesaplansa bile bu uyuşmaz.</span></div>
+        </div>
       </div>`;
 
     document.getElementById('refresh')
         .addEventListener('click', () => location.reload());
 
-    /*--- Doğrulama animasyonu ---*/
     const wait = (ms) => new Promise(r => setTimeout(r, ms));
     let busy = false;
 
