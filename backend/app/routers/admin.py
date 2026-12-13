@@ -197,15 +197,49 @@ async def chain_audit(user=Depends(require_role("ADMIN")), conn=Depends(get_conn
         """
     )
 
-    capalar = {
-        a["block_index"]: a
-        for a in await conn.fetch(
-            "SELECT block_index, chain_id, tx_hash, contract FROM chain_anchors"
-        )
-    }
-
     acik = anchor.capalama_acik()
-    bloklar, hepsi_capali = [], True
+
+    # Hangi ağ ve hangi kontrat ŞU AN geçerli? Çapa kayıtları buna göre
+    # süzülecek. Zincire ulaşılamazsa süzgeç yok, hiçbir çapa geçerli
+    # sayılmıyor - uydurmak yerine "hüküm yok" demek doğrusu.
+    aktif_zincir, aktif_kontrat, zincir_bilgi = None, None, None
+    if acik:
+        try:
+            zincir_bilgi = await anchor.bilgi()
+            aktif_zincir = zincir_bilgi["chain_id"]
+            aktif_kontrat = zincir_bilgi["contract"]
+        except Exception:
+            zincir_bilgi = {"error": "zincire ulasilamadi"}
+
+    # NEDEN SÜZÜYORUZ
+    # ---------------
+    # Hardhat her yeniden başlatıldığında zincirdeki veriler siliniyor
+    # ve kontrat yeni bir adrese kuruluyor. Veritabanındaki eski çapa
+    # kaydı duruyor. Süzgeç olmadan panel "bu blok çapalı" sanıyordu,
+    # oysa yeni kontratta kayıt yok: "Eksikleri çapala" düğmesi
+    # çıkmıyor, zincir de doğrulanamıyordu.
+    #
+    # Adres karşılaştırması büyük/küçük harfe duyarlı olmasın diye
+    # ikisi de küçültülüyor; web3 checksum biçiminde döndürüyor,
+    # veritabanındaki kayıt ise yazıldığı andaki biçimde duruyor.
+    capalar, baska_agda = {}, {}
+    for a in await conn.fetch(
+        "SELECT block_index, chain_id, tx_hash, contract, anchored_at FROM chain_anchors"
+    ):
+        i = a["block_index"]
+        ayni = (
+            aktif_zincir is not None
+            and a["chain_id"] == aktif_zincir
+            and (a["contract"] or "").lower() == (aktif_kontrat or "").lower()
+        )
+        if ayni:
+            capalar[i] = a
+        else:
+            baska_agda.setdefault(i, []).append(a["chain_id"])
+
+    bloklar = []
+    uyusmayan = 0   # gerçekten bozuk çapa
+    bekleyen = 0    # henüz bu kontrata çapalanmamış
 
     for r in rows:
         b = dict(r)
@@ -214,32 +248,54 @@ async def chain_audit(user=Depends(require_role("ADMIN")), conn=Depends(get_conn
         b["tx_hash"] = a["tx_hash"] if a else None
         b["chain_id"] = a["chain_id"] if a else None
 
-        if acik and a is not None:
+        # Bu blok başka bir ağda çapalıysa panelde söylenebilsin.
+        # Bilgi değerli: "eski ağda çapalıydı, bu ağda değil".
+        b["other_chains"] = sorted(set(baska_agda.get(b["block_index"], [])))
+
+        if not acik:
+            b["anchor_state"] = "kapali"
+            b["anchor_ok"] = None
+        elif a is None:
+            # Aktif kontratta çapası yok. Bozuk değil, eksik.
+            b["anchor_state"] = "capalanmamis"
+            b["anchor_ok"] = None
+            bekleyen += 1
+        else:
             try:
-                b["anchor_ok"] = await anchor.dogrula(b["block_index"], b["current_hash"])
+                sonuc = await anchor.dogrula(b["block_index"], b["current_hash"])
+                b["anchor_ok"] = sonuc
+                if sonuc is True:
+                    b["anchor_state"] = "dogrulandi"
+                elif sonuc is False:
+                    # Kontratta kayıt var ama hash farklı: KURCALAMA.
+                    b["anchor_state"] = "uyusmuyor"
+                    uyusmayan += 1
+                else:
+                    # Kontratta hiç kayıt yok - veritabanı çapalı sanıyor.
+                    b["anchor_state"] = "kontratta_yok"
+                    bekleyen += 1
             except Exception:
                 # Zincire ulaşılamadı: "bozuk" demek yanlış alarm olurdu.
                 b["anchor_ok"] = None
+                b["anchor_state"] = "dogrulanamadi"
                 b["anchor_error"] = "zincire ulasilamadi"
-        else:
-            b["anchor_ok"] = None
 
-        if b["anchor_ok"] is not True:
-            hepsi_capali = False
         bloklar.append(b)
 
+    # anchors_valid artık yalnızca GERÇEK uyuşmazlığa bakıyor.
+    # Çapalanmamış blok "geçersiz" değil, "henüz çapalanmamış" -
+    # ikisini aynı kefeye koymak sunumda yanlış alarm veriyordu.
     yanit = {
         "valid": valid,
         "anchoring_enabled": acik,
-        "anchors_valid": hepsi_capali if acik else None,
+        "anchors_valid": (uyusmayan == 0) if acik else None,
+        "anchors_pending": bekleyen if acik else None,
+        "anchors_mismatched": uyusmayan if acik else None,
         "blocks": bloklar,
     }
 
     if acik:
-        try:
-            yanit["chain"] = await anchor.bilgi()
-        except Exception:
-            yanit["chain"] = {"error": "zincire ulasilamadi"}
+        yanit["chain"] = zincir_bilgi or {"error": "zincire ulasilamadi"}
 
     return yanit
 
@@ -270,24 +326,84 @@ async def anchor_missing(
             "CHAIN_CONTRACT_ADDRESS tanımlı değil.",
         )
 
-    chain_id = (await anchor.bilgi())["chain_id"]
-    eksikler = await conn.fetch("SELECT * FROM fn_unanchored_blocks($1)", chain_id)
+    # EKSİĞİ KİM BİLİR: VERİTABANI DEĞİL, KONTRAT
+    # -------------------------------------------
+    # Eskiden eksik listesi veritabanındaki çapa kayıtlarından
+    # çıkarılıyordu. Hardhat'in yerel düğümü deterministik olduğu için
+    # bu yanlış sonuç veriyordu: düğüm silinip yeniden kurulsa da
+    # chain_id (31337) ve ilk kurulum adresi aynı kalıyor, yani eski
+    # kayıt yeni kurulumdan ayırt edilemiyor. Veritabanı "çapalı"
+    # diyordu, kontratta ise hiçbir kayıt yoktu.
+    #
+    # Çapa kaydı bir makbuz; kanıt kontratın kendisinde. O yüzden eksik
+    # listesi doğrudan kontrata sorularak çıkarılıyor.
+    rows = await conn.fetch(
+        "SELECT block_index, current_hash FROM blocks ORDER BY block_index"
+    )
+
+    eksikler, kurcalanan = [], []
+    for b in rows:
+        try:
+            sonuc = await anchor.dogrula(b["block_index"], b["current_hash"])
+        except Exception:
+            raise HTTPException(
+                503, "Zincire ulaşılamadı. Hardhat düğümü çalışıyor mu?"
+            )
+
+        if sonuc is True:
+            continue          # kontratta var ve özet tutuyor
+        if sonuc is False:
+            # Kontratta kayıt var ama özet farklı. Bu kurcalama işareti.
+            # Üzerine yazmaya çalışmak hem kontrat tarafından reddedilir
+            # hem de kanıtı gizlemiş oluruz: dokunmuyoruz, bildiriyoruz.
+            kurcalanan.append(b["block_index"])
+            continue
+        eksikler.append(b)    # sonuc is None -> kontratta kayıt yok
 
     capalanan, hatalar = [], []
     for b in eksikler:
+        # 1) İşlemi zincire gönder.
         try:
             sonuc = await anchor.capala(b["block_index"], b["current_hash"])
+        except Exception as e:
+            hatalar.append({"block_index": b["block_index"], "hata": str(e)})
+            continue
+
+        # 2) Makbuzu kaydet.
+        #
+        # YA409 BURADA HATA DEĞİL
+        # -----------------------
+        # Hardhat uçtan uca deterministik: temiz düğüm, aynı hesap, aynı
+        # nonce, aynı kontrat adresi ve aynı veri verilince ÜRETİLEN
+        # İŞLEM NUMARASI DA AYNI oluyor. Düğüm silinip yeniden
+        # kurulduğunda gönderilen işlem, eski makbuzdaki tx_hash ile
+        # birebir aynı çıkıyor.
+        #
+        # Yani makbuz zaten doğru; yeni satır açmak aynı işlemi iki kez
+        # kaydetmek olurdu. Çapalama başarılı sayılıyor, yalnızca
+        # makbuzun zaten var olduğu belirtiliyor.
+        makbuz_vardi = False
+        try:
             await conn.execute(
                 "CALL sp_add_chain_anchor($1, $2, $3, $4)",
                 b["block_index"], sonuc["chain_id"], sonuc["tx_hash"], sonuc["contract"],
             )
-            capalanan.append({"block_index": b["block_index"], "tx_hash": sonuc["tx_hash"]})
         except Exception as e:
-            hatalar.append({"block_index": b["block_index"], "hata": str(e)})
+            if getattr(e, "sqlstate", None) != "YA409":
+                hatalar.append({"block_index": b["block_index"], "hata": str(e)})
+                continue
+            makbuz_vardi = True
+
+        capalanan.append({
+            "block_index": b["block_index"],
+            "tx_hash": sonuc["tx_hash"],
+            "makbuz_zaten_vardi": makbuz_vardi,
+        })
 
     return {
         "capalanan_sayisi": len(capalanan),
         "capalananlar": capalanan,
+        "kurcalanan_bloklar": kurcalanan,
         "hatalar": hatalar,
     }
 
