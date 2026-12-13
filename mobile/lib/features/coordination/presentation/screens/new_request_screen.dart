@@ -11,7 +11,9 @@ import '../../data/delivery_address.dart';
 import '../../data/delivery_locations.dart';
 import '../../data/request_creation.dart';
 import '../request_creation_providers.dart';
+import '../widgets/new_request_step_heading.dart';
 import '../widgets/quantity_selector.dart';
+import '../widgets/request_aid_picker.dart';
 import 'delivery_map_screen.dart';
 
 enum _LocationSource { addressSearch, map, device }
@@ -24,17 +26,6 @@ class NewRequestScreen extends ConsumerStatefulWidget {
 }
 
 class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
-  static const _titles = [
-    'Hangi yardımlara ihtiyaç var?',
-    'Yardım nereye ulaştırılacak?',
-    'Talep detayları',
-  ];
-  static const _subtitles = [
-    'Yardım türlerini ve ihtiyaç duyulan miktarları belirleyin.',
-    'Teslimat noktasını belirleyin.',
-    'Yardımın önceliğini ve kapsamını belirtin.',
-  ];
-  static const _sections = ['İhtiyaç', 'Konum', 'Detaylar'];
   static const _bottomActionStyle = ButtonStyle(
     minimumSize: WidgetStatePropertyAll(Size(0, 52)),
     shape: WidgetStatePropertyAll(
@@ -174,8 +165,10 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (context) =>
-          _CategoryPicker(options: options, selected: _quantities.keys.toSet()),
+      builder: (context) => RequestAidCategoryPicker(
+        options: options,
+        selected: _quantities.keys.toSet(),
+      ),
     );
     if (!mounted || selected == null) return;
     setState(() {
@@ -342,33 +335,43 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
       return;
     }
     FocusScope.of(context).unfocus();
-    if (_step == 0) {
-      if (!options.any((option) => _quantities.containsKey(option.code))) {
-        setState(() => _error = 'En az bir ihtiyaç kalemi ekleyin.');
-      } else if (_validateFields()) {
-        _goToStep(1);
-      }
+    switch (_step) {
+      case 0:
+        _continueFromNeeds(options);
+      case 1:
+        _continueFromLocation();
+      default:
+        await _submitRequest(options);
+    }
+  }
+
+  void _continueFromNeeds(List<AidCategory> options) {
+    if (!options.any((option) => _quantities.containsKey(option.code))) {
+      setState(() => _error = 'En az bir ihtiyaç kalemi ekleyin.');
+    } else if (_validateFields()) {
+      _goToStep(1);
+    }
+  }
+
+  void _continueFromLocation() {
+    final pendingPoint = _pointAwaitingAddress;
+    if (_confirmedLocation == null && pendingPoint == null) {
+      setState(
+        () => _locationError = 'Devam etmek için teslimat noktasını onaylayın.',
+      );
       return;
     }
-    if (_step == 1) {
-      final pendingPoint = _pointAwaitingAddress;
-      if (_confirmedLocation == null && pendingPoint == null) {
-        setState(
-          () =>
-              _locationError = 'Devam etmek için teslimat noktasını onaylayın.',
-        );
-        return;
-      }
-      if (!_validateFields()) return;
-      if (pendingPoint != null) {
-        final address = _pointAddressDrafts[pendingPoint]?.trim();
-        if (address == null || address.isEmpty) return;
-        _confirmedLocation = (point: pendingPoint, address: address);
-        _pointAwaitingAddress = null;
-      }
-      _goToStep(2);
-      return;
+    if (!_validateFields()) return;
+    if (pendingPoint != null) {
+      final address = _pointAddressDrafts[pendingPoint]?.trim();
+      if (address == null || address.isEmpty) return;
+      _confirmedLocation = (point: pendingPoint, address: address);
+      _pointAwaitingAddress = null;
     }
+    _goToStep(2);
+  }
+
+  Future<void> _submitRequest(List<AidCategory> options) async {
     final location = _confirmedLocation;
     if (location == null || !isDeliveryPoint(location.point)) {
       _goToStep(1);
@@ -465,7 +468,7 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _stepHeading(),
+                        NewRequestStepHeading(step: _step),
                         const SizedBox(height: AppSpace.page),
                         KeyedSubtree(
                           key: ValueKey(_step),
@@ -557,121 +560,6 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
                 ),
               ),
             ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _stepHeading() {
-    final type = Theme.of(context).textTheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          label: 'Talep adımı ${_step + 1} / 3: ${_sections[_step]}',
-          excludeSemantics: true,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final stepWidth = constraints.maxWidth / _sections.length;
-              const circleSize = 30.0;
-              return Stack(
-                children: [
-                  for (var index = 0; index < _sections.length - 1; index++)
-                    Positioned(
-                      top: (circleSize - 2) / 2,
-                      left: stepWidth * (index + 0.5) + circleSize / 2,
-                      width: (stepWidth - circleSize).clamp(
-                        0.0,
-                        double.infinity,
-                      ),
-                      height: 2,
-                      child: ColoredBox(
-                        color: index < _step
-                            ? AppPalette.progressComplete
-                            : AppPalette.divider,
-                      ),
-                    ),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (var index = 0; index < _sections.length; index++)
-                        Expanded(child: _stepMarker(index, circleSize, type)),
-                    ],
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: AppSpace.lg),
-        Text(
-          _titles[_step],
-          style: type.titleLarge?.copyWith(
-            fontSize: 22,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          _subtitles[_step],
-          style: type.bodyMedium?.copyWith(
-            fontSize: 14,
-            fontWeight: FontWeight.w400,
-            color: AppPalette.muted,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _stepMarker(int index, double circleSize, TextTheme type) {
-    final active = index == _step;
-    final complete = index < _step;
-    return Column(
-      children: [
-        Container(
-          alignment: Alignment.center,
-          width: circleSize,
-          height: circleSize,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: active
-                ? AppPalette.emerald
-                : complete
-                ? AppPalette.mint
-                : AppPalette.canvas,
-            border: !active && !complete
-                ? Border.all(color: AppPalette.outline)
-                : null,
-          ),
-          child: complete
-              ? const Icon(
-                  Icons.check_rounded,
-                  size: 18,
-                  color: AppPalette.emerald,
-                )
-              : Text(
-                  '${index + 1}',
-                  // The label below can scale and wrap without resizing the marker.
-                  textScaler: MediaQuery.textScalerOf(
-                    context,
-                  ).clamp(maxScaleFactor: 1.5),
-                  style: type.labelLarge?.copyWith(
-                    color: active ? Colors.white : AppPalette.muted,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-        ),
-        const SizedBox(height: AppSpace.xs),
-        Text(
-          _sections[index],
-          textAlign: TextAlign.center,
-          style: type.bodyMedium?.copyWith(
-            fontSize: 14,
-            color: active ? AppPalette.emerald : AppPalette.muted,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
       ],
@@ -777,108 +665,18 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
           Padding(
             key: ValueKey(option.code),
             padding: const EdgeInsets.only(bottom: AppSpace.md),
-            child: _aidCard(option),
+            child: RequestAidItemCard(
+              option: option,
+              value: _quantities[option.code]!,
+              validateQuantity: _positiveInteger,
+              onQuantityChanged: (value) =>
+                  setState(() => _quantities[option.code] = value),
+              onRemove: () => setState(() => _quantities.remove(option.code)),
+            ),
           ),
       ],
     );
   }
-
-  Widget _aidCard(AidCategory option) => Card(
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(AppRadius.action)),
-      side: BorderSide(color: AppPalette.divider),
-    ),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 88),
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpace.md),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final type = Theme.of(context).textTheme;
-            const removeSize = 48.0;
-            final value = _quantities[option.code]!;
-            final controlsWidth =
-                QuantitySelector.preferredWidth(context, value) +
-                removeSize +
-                AppSpace.xs;
-            final detailsWidth =
-                constraints.maxWidth - controlsWidth - AppSpace.sm;
-            final useInlineLayout =
-                detailsWidth >= 128 &&
-                MediaQuery.textScalerOf(context).scale(16) <= 19;
-            final details = Row(
-              children: [
-                const AppIconTile(Icons.inventory_2_outlined),
-                const SizedBox(width: AppSpace.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        option.name,
-                        style: type.titleMedium?.copyWith(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (option.unit case final unit?)
-                        Text(
-                          unit,
-                          style: type.bodySmall?.copyWith(
-                            fontSize: 13,
-                            color: AppPalette.muted,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            );
-            final quantity = QuantitySelector(
-              accessibilityLabel: '${option.name} miktarını',
-              fieldKey: ValueKey('${option.name} Miktarı'),
-              initialValue: value,
-              validator: _positiveInteger,
-              onChanged: (value) =>
-                  setState(() => _quantities[option.code] = value),
-            );
-            final remove = SizedBox.square(
-              dimension: removeSize,
-              child: IconButton(
-                tooltip: '${option.name} kalemini kaldır',
-                color: AppPalette.muted,
-                icon: const Icon(Icons.close_rounded),
-                onPressed: () =>
-                    setState(() => _quantities.remove(option.code)),
-              ),
-            );
-            return Wrap(
-              spacing: AppSpace.sm,
-              runSpacing: AppSpace.sm,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                SizedBox(
-                  width: useInlineLayout ? detailsWidth : constraints.maxWidth,
-                  child: details,
-                ),
-                SizedBox(
-                  width: useInlineLayout ? controlsWidth : constraints.maxWidth,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Flexible(child: quantity),
-                      const SizedBox(width: AppSpace.xs),
-                      remove,
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    ),
-  );
 
   Widget _location() {
     final location = _confirmedLocation;
@@ -1261,99 +1059,4 @@ class _NewRequestScreenState extends ConsumerState<NewRequestScreen> {
       ),
     );
   }
-}
-
-class _CategoryPicker extends StatefulWidget {
-  const _CategoryPicker({required this.options, required this.selected});
-
-  final List<AidCategory> options;
-  final Set<String> selected;
-
-  @override
-  State<_CategoryPicker> createState() => _CategoryPickerState();
-}
-
-class _CategoryPickerState extends State<_CategoryPicker> {
-  late final _selected = widget.selected.toSet();
-
-  @override
-  Widget build(BuildContext context) => FractionallySizedBox(
-    heightFactor: 0.8,
-    child: SafeArea(
-      top: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    AppIconTile(Icons.inventory_2_outlined),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'Yardım Kalemleri',
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          color: AppPalette.ink,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Bir veya daha fazla ihtiyaç seçebilirsiniz.',
-                  style: TextStyle(color: AppPalette.muted),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: widget.options.length,
-              separatorBuilder: (context, index) => const SizedBox(height: 6),
-              itemBuilder: (context, index) {
-                final option = widget.options[index];
-                final selected = _selected.contains(option.code);
-                return CheckboxListTile(
-                  controlAffinity: ListTileControlAffinity.leading,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(
-                      color: selected
-                          ? AppPalette.mintOutline
-                          : AppPalette.divider,
-                    ),
-                  ),
-                  tileColor: selected ? AppPalette.mint : AppPalette.canvas,
-                  title: Text(option.name),
-                  subtitle: option.unit == null ? null : Text(option.unit!),
-                  value: selected,
-                  onChanged: (checked) => setState(() {
-                    if (checked == true) {
-                      _selected.add(option.code);
-                    } else {
-                      _selected.remove(option.code);
-                    }
-                  }),
-                );
-              },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-            child: FilledButton(
-              onPressed: () => Navigator.of(context).pop(_selected),
-              child: Text('Seçimleri Uygula (${_selected.length})'),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }
