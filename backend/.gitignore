@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+htmlcov/
+.coverage
+.scannerwork/
+coverage.xml

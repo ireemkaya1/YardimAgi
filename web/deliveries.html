@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teslimat Takibi · YardımAğı</title>
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+/* ---------------------------------------------------------------
+   TESLİMAT TAKİBİ SAYFASININ KENDİ TASARIMI
+
+   Burada soru "hangi teslimat var" değil, "nerede kaldı". Bu yüzden
+   her teslimat yatay bir zaman çizgisi olarak çizildi: dört durak,
+   tamamlananlar dolu, bekleyen boş, aradaki çizgi ilerlemeyi
+   gösteriyor. Her durağın altında gerçekleştiği saat yazıyor.
+
+   NEDEN TESLİM EDİLENLER YOK
+   --------------------------
+   Bu ucun SQL'i yalnızca ASSIGNED, PREPARING ve IN_TRANSIT
+   durumlarını döndürüyor. Teslim onaylanan teslimat listeden çıkıyor
+   ve zincire blok olarak yazılıyor - tamamlananlar Blockchain
+   Denetimi ekranında görünür. Dördüncü durak bu yüzden bu ekranda
+   hiçbir zaman dolmaz; "teslim bekleniyor" demektir.
+   --------------------------------------------------------------- */
+
+.del-toolbar { display: flex; justify-content: space-between; align-items: flex-end;
+               gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+
+.del-card {
+    background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 17px; box-shadow: var(--shadow); margin-bottom: 13px;
+}
+.del-card.urgent { border-left: 4px solid var(--red); }
+
+.del-head { display: flex; justify-content: space-between; align-items: flex-start;
+            gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+.del-no { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px;
+          font-weight: 700; color: var(--green); }
+.del-address { font-size: 16px; font-weight: 700; line-height: 1.3; margin: 3px 0 5px; }
+.del-items { font-size: 12.5px; color: var(--text-muted); }
+
+/* Zaman çizgisi */
+.track { display: flex; align-items: flex-start; margin: 4px 0 2px; }
+.stop { flex: 1; text-align: center; position: relative; }
+
+/* Duraklar arası çizgi: noktanın tam ortasından geçsin diye
+   yüzde 50'den başlayıp bir sonraki noktanın ortasında bitiyor. */
+.stop::before {
+    content: ''; position: absolute; top: 9px; left: 50%; width: 100%; height: 3px;
+    background: #D7E5DC; z-index: 0;
+}
+.stop:last-child::before { display: none; }
+.stop.passed::before { background: var(--green-light); }
+
+.stop .node {
+    width: 21px; height: 21px; border-radius: 50%; background: #fff;
+    border: 3px solid #D7E5DC; margin: 0 auto 7px; position: relative; z-index: 1;
+    display: flex; align-items: center; justify-content: center;
+}
+.stop.done .node { border-color: var(--green-light); background: var(--green-light); }
+.stop.done .node::after {
+    content: ''; width: 7px; height: 7px; border-radius: 50%; background: #fff;
+}
+.stop.current .node { border-color: var(--green); animation: pulse 1.6s infinite; }
+@keyframes pulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(11,93,60,.34); }
+    50%     { box-shadow: 0 0 0 7px rgba(11,93,60,0); }
+}
+
+.stop .label { font-size: 12.5px; font-weight: 600; }
+.stop .time  { font-size: 11.5px; color: var(--text-muted); margin-top: 1px; }
+.stop:not(.done) .label { color: var(--text-muted); }
+
+.del-foot { display: flex; justify-content: space-between; align-items: center;
+            gap: 12px; flex-wrap: wrap; margin-top: 15px; padding-top: 13px;
+            border-top: 1px solid #EEF4F0; }
+.del-volunteer { font-size: 13px; }
+.del-volunteer b { font-weight: 700; }
+.del-volunteer span { color: var(--text-muted); }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="sidebar"></aside>
+
+  <main class="content">
+    <div class="page-head">
+      <h1>Teslimat Takibi</h1>
+      <p><b>Aktif</b> sekmesi yoldaki teslimatları, <b>Tamamlanan</b> sekmesi teslim
+         edilen ve iptal edilenleri gösterir. Teslim onayı zincire bir blok yazar;
+         tamamlanan kaydın blok numarasına tıklayarak zincir denetimine geçebilirsiniz.</p>
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/shell.js"></script>
+<script>
+Shell.init(async (host) => {
+    host.innerHTML = `
+      <div class="del-toolbar">
+        <div>
+          <label class="label">Merkez</label>
+          <div class="center-tabs" id="centers"></div>
+        </div>
+        <div class="row">
+          <div class="center-tabs">
+            <button class="center-tab active" id="tab-active">Aktif</button>
+            <button class="center-tab" id="tab-history">Tamamlanan</button>
+          </div>
+          <button class="btn secondary" id="refresh">${UI.icon('refresh', 16)} Tazele</button>
+        </div>
+      </div>
+      <div id="list"></div>`;
+
+    // false = yoldaki teslimatlar, true = teslim edilen ve iptal edilenler
+    let history = false;
+
+    let centerId = await Shell.centerTabs('centers', (id) => {
+        centerId = id; load();
+    });
+
+    document.getElementById('refresh').addEventListener('click', load);
+    document.getElementById('tab-active').addEventListener('click', (e) => {
+        history = false;
+        e.target.classList.add('active');
+        document.getElementById('tab-history').classList.remove('active');
+        load();
+    });
+    document.getElementById('tab-history').addEventListener('click', (e) => {
+        history = true;
+        e.target.classList.add('active');
+        document.getElementById('tab-active').classList.remove('active');
+        load();
+    });
+
+    function track(d) {
+        const stops = [
+            ['Üstlenildi', d.assigned_at],
+            ['Hazırlandı', d.prepared_at],
+            ['Çıkış yapıldı', d.picked_up_at],
+            ['Teslim edildi', d.delivered_at],
+        ];
+        // İlk boş durak "şu an beklenen adım": nabız animasyonu onda.
+        const currentIndex = stops.findIndex(([, t]) => !t);
+
+        return `<div class="track">` + stops.map(([label, t], i) => {
+            const done = !!t;
+            const passed = stops[i + 1] && stops[i + 1][1];
+            return `
+              <div class="stop ${done ? 'done' : ''} ${passed ? 'passed' : ''}
+                               ${i === currentIndex ? 'current' : ''}">
+                <div class="node"></div>
+                <div class="label">${label}</div>
+                <div class="time">${t ? UI.formatDate(t) : 'bekliyor'}</div>
+              </div>`;
+        }).join('') + `</div>`;
+    }
+
+    async function load() {
+        const list = document.getElementById('list');
+        list.innerHTML = UI.loading();
+        try {
+            const rows = await API.centerDeliveries(centerId, history);
+            if (!rows.length) {
+                list.innerHTML = UI.empty(history
+                    ? 'Bu merkezde tamamlanmış teslimat yok'
+                    : 'Bu merkezde aktif teslimat yok');
+                return;
+            }
+
+            list.innerHTML = rows.map(d => `
+              <div class="del-card ${d.urgency === 'CRITICAL' ? 'urgent' : ''}">
+                <div class="del-head">
+                  <div>
+                    <span class="del-no">#TS-${d.id}</span>
+                    ${UI.urgencyBadge(d.urgency)}
+                    <div class="del-address">${UI.escape(d.address || 'Adres yok')}</div>
+                    <div class="del-items">${UI.itemList(d.items)}</div>
+                  </div>
+                  ${UI.statusBadge(d.status)}
+                </div>
+
+                ${track(d)}
+
+                <div class="del-foot">
+                  <div class="del-volunteer">
+                    <b>${UI.escape(d.volunteer_name || 'Atanmamış')}</b>
+                    <span> · ${UI.escape(d.volunteer_phone || 'telefon yok')}</span>
+                  </div>
+                  ${history
+                    ? (d.block_index != null
+                        ? `<a class="btn small secondary" href="chain.html">
+                             ${UI.icon('chain', 15)} Blok #${d.block_index}</a>`
+                        : '<span class="muted small">Zincire yazılmadı</span>')
+                    : `<button class="btn small danger" data-cancel="${d.id}">
+                         Teslimatı iptal et</button>`}
+                </div>
+              </div>`).join('');
+
+        } catch (e) { Shell.errorCard(list, e); }
+    }
+
+    document.getElementById('list').addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-cancel]');
+        if (!b) return;
+        const id = Number(b.dataset.cancel);
+
+        const body = UI.modal('Teslimatı iptal et', `
+          <p class="muted" style="margin-bottom:14px">
+            Rezerve edilen stok merkeze geri döner ve talep yeniden açılır.</p>
+          <label class="label">Gerekçe</label>
+          <input type="text" id="reason" style="width:100%;margin-bottom:16px"
+                 placeholder="Gönüllü ulaşamadı">
+          <button class="btn danger" id="confirm" style="width:100%">
+            #TS-${id} iptal et</button>`, '420px');
+
+        body.querySelector('#confirm').addEventListener('click', async (ev) => {
+            ev.target.disabled = true;
+            try {
+                await API.cancelDelivery(id, body.querySelector('#reason').value
+                                             || 'Yönetici iptali');
+                UI.closeModal(); UI.ok('Teslimat iptal edildi'); load();
+            } catch (err) { UI.showError(err); ev.target.disabled = false; }
+        });
+    });
+
+    load();
+});
+</script>
+</body>
+</html>

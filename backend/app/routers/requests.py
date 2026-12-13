@@ -166,6 +166,50 @@ async def run_matching(
     }
 
 
+@router.post("/{request_id}/reject-match", summary="Seçilen merkezi reddet, yeniden eşleştir")
+async def reject_match(
+    request_id: int, user=Depends(current_user), conn=Depends(get_conn)
+):
+    """
+    NE İŞE YARIYOR
+    --------------
+    Eşleştirme mesafeye ve stok kaydına bakıyor; sahadaki durumu bilmiyor.
+    Stok bozulmuş, depo kapalı, yol kapalı olabilir. Görevli "bu merkez
+    olmaz" dediğinde o merkez REJECTED işaretleniyor ve eşleştirme
+    yeniden çalışıyor.
+
+    NEDEN /match'i TEKRAR ÇAĞIRMAK YETMİYOR
+    ---------------------------------------
+    Kural değişmediği için aynı merkez yine seçilirdi. Reddedilen merkez
+    `fn_matching_analysis` tarafından aday listesinden çıkarılıyor;
+    `is_rejected` alanını yazan tek yer burası.
+
+    match_id İSTEMİYORUZ
+    --------------------
+    İstemcinin eşleşme numarasını taşıması gerekmesin diye talebin aktif
+    eşleşmesini burada buluyoruz. Ekranda zaten talep açık.
+
+    Uygun başka merkez kalmazsa hata DEĞİL: matched=false döner, talep
+    OPEN'a geri düşer.
+    """
+    match_id = await conn.fetchval(
+        "SELECT id FROM matches WHERE request_id = $1 AND status = 'ACCEPTED'",
+        request_id,
+    )
+    if match_id is None:
+        raise HTTPException(404, "Bu talebin aktif bir eşleşmesi yok")
+
+    row = await conn.fetchrow(
+        "CALL sp_reject_match($1, $2)", match_id, user["id"]
+    )
+    return {
+        "rejected_match_id": match_id,
+        "match_id": row["p_new_match_id"],
+        "center_id": row["p_new_center_id"],
+        "matched": row["p_new_match_id"] is not None,
+    }
+
+
 @router.post("/{request_id}/cancel", summary="Talebi iptal et")
 async def cancel_request(
     request_id: int, body: ReasonIn, user=Depends(current_user), conn=Depends(get_conn)

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merkez Stok Yönetimi · YardımAğı</title>
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+/* ---------------------------------------------------------------
+   STOK SAYFASININ KENDİ TASARIMI
+
+   Stokta önemli olan sayı değil ORAN: kullanılabilir miktar
+   toplamın ne kadarı. Bu yüzden her kategori bir kart ve her kartta
+   doluluk çubuğu var - kritik seviyeye düşen kategori bir bakışta
+   görülüyor. Tabloda bu fark okunmuyor.
+   --------------------------------------------------------------- */
+
+.stock-toolbar { display: flex; justify-content: space-between; align-items: flex-end;
+                 gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+
+.stock-summary { display: grid; gap: 11px; margin-bottom: 18px;
+                 grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.stock-summary > div {
+    background: #fff; border: 1px solid var(--line); border-radius: var(--radius-sm);
+    padding: 13px 15px;
+}
+.stock-summary .k { font-size: 12px; font-weight: 700; text-transform: uppercase;
+                    letter-spacing: .3px; color: var(--text-muted); }
+.stock-summary .v { font-size: 23px; font-weight: 800; margin-top: 2px; }
+.stock-summary .v.red { color: var(--red); }
+
+.stock-grid { display: grid; gap: 12px;
+              grid-template-columns: repeat(auto-fill, minmax(275px, 1fr)); }
+
+.stock-card {
+    background: #fff; border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 16px; box-shadow: var(--shadow);
+}
+.stock-card.low { border-color: #E9B5B0; background: #FFFAF9; }
+
+.stock-head { display: flex; justify-content: space-between; align-items: flex-start;
+              gap: 10px; margin-bottom: 12px; }
+.stock-name { font-size: 15.5px; font-weight: 700; }
+.stock-unit { font-size: 12px; color: var(--text-muted); }
+
+.stock-big { font-size: 31px; font-weight: 800; line-height: 1; }
+.stock-big small { font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.stock-card.low .stock-big { color: var(--red); }
+
+.stock-numbers { display: flex; justify-content: space-between;
+                 font-size: 12.5px; color: var(--text-muted); margin: 9px 0 6px; }
+.stock-numbers b { color: var(--text); }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <aside class="sidebar"></aside>
+
+  <main class="content">
+    <div class="page-head">
+      <h1>Merkez Stok Yönetimi</h1>
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+
+<script src="js/api.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/shell.js"></script>
+<script>
+Shell.init(async (host) => {
+    host.innerHTML = UI.loading();
+    const categories = await API.categories();
+
+    host.innerHTML = `
+      <div class="stock-toolbar">
+        <div>
+          <label class="label">Merkez</label>
+          <div class="center-tabs" id="centers"></div>
+        </div>
+        <button class="btn" id="open-form">${UI.icon('box', 16)} Ürün girişi</button>
+      </div>
+      <div id="summary"></div>
+      <div id="list"></div>`;
+
+    let centerId = await Shell.centerTabs('centers', (id) => {
+        centerId = id; load();
+    });
+
+    async function load() {
+        const list = document.getElementById('list');
+        const summary = document.getElementById('summary');
+        list.innerHTML = UI.loading();
+        summary.innerHTML = '';
+
+        try {
+            const rows = await API.stocks(centerId);
+            if (!rows.length) { list.innerHTML = UI.empty('Bu merkezde stok kaydı yok'); return; }
+
+            const lowCount = rows.filter(x => x.is_low).length;
+            const reserved = rows.reduce((t, x) => t + Number(x.reserved || 0), 0);
+
+            summary.innerHTML = `
+              <div class="stock-summary">
+                <div><div class="k">Kategori</div><div class="v">${rows.length}</div></div>
+                <div><div class="k">Kritik seviye</div>
+                     <div class="v ${lowCount ? 'red' : ''}">${lowCount}</div></div>
+                <div><div class="k">Rezerve birim</div><div class="v">${reserved}</div></div>
+              </div>`;
+
+            list.innerHTML = `<div class="stock-grid">` + rows.map(x => {
+                const total = Number(x.total) || 0;
+                const available = Number(x.available) || 0;
+                // Toplam sıfırsa yüzde hesaplanamaz; çubuğu boş gösteriyoruz.
+                const percent = total > 0 ? Math.round(available / total * 100) : 0;
+                return `
+                  <div class="stock-card ${x.is_low ? 'low' : ''}">
+                    <div class="stock-head">
+                      <div>
+                        <div class="stock-name">${UI.escape(x.category_name)}</div>
+                        <div class="stock-unit">${UI.escape(x.unit || '')}</div>
+                      </div>
+                      ${x.is_low ? '<span class="badge critical">Kritik</span>'
+                                 : '<span class="badge open">Yeterli</span>'}
+                    </div>
+
+                    <div class="stock-big">${available}
+                      <small>/ ${total} kullanılabilir</small></div>
+
+                    <div class="stock-numbers">
+                      <span>Rezerve <b>${x.reserved}</b></span>
+                      <span>%${percent} serbest</span>
+                    </div>
+                    <div class="bar ${x.is_low ? 'low' : ''}">
+                      <span style="width:${percent}%"></span>
+                    </div>
+                  </div>`;
+            }).join('') + `</div>`;
+
+        } catch (e) { list.innerHTML = `<p class="muted">${UI.escape(e.message)}</p>`; }
+    }
+
+    document.getElementById('open-form').addEventListener('click', () => {
+        const body = UI.modal('Merkeze ürün girişi', `
+          <p class="muted small" style="margin-bottom:14px">
+            Giriş, stok defterine bir <b>IN</b> hareketi yazar. Bakiye doğrudan
+            güncellenmez, tetikleyici hesaplar.</p>
+          <label class="label">Kategori</label>
+          <select id="category" style="width:100%;margin-bottom:12px">
+            ${categories.map(c => `<option value="${c.id}">
+                ${UI.escape(c.name)} (${UI.escape(c.unit)})</option>`).join('')}
+          </select>
+          <label class="label">Miktar</label>
+          <input type="number" id="quantity" min="1" value="10"
+                 style="width:100%;margin-bottom:12px">
+          <label class="label">Not (isteğe bağlı)</label>
+          <input type="text" id="note" placeholder="Bağış girişi"
+                 style="width:100%;margin-bottom:18px">
+          <button class="btn" id="save" style="width:100%">Girişi kaydet</button>`, '440px');
+
+        body.querySelector('#save').addEventListener('click', async (e) => {
+            e.target.disabled = true;
+            try {
+                await API.addStock({
+                    center_id: centerId,
+                    category_id: Number(body.querySelector('#category').value),
+                    quantity: Number(body.querySelector('#quantity').value),
+                    note: body.querySelector('#note').value || null,
+                });
+                UI.closeModal(); UI.ok('Stok girişi kaydedildi'); load();
+            } catch (err) { UI.showError(err); e.target.disabled = false; }
+        });
+    });
+
+    load();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+Name                        Stmts   Miss  Cover   Missing
+---------------------------------------------------------
+app\__init__.py                 0      0   100%
+app\anchor.py                  55     10    82%   42-43, 118, 128-137, 144, 168, 191
+app\db.py                      16      0   100%
+app\errors.py                  12      1    92%   33
+app\mail.py                    35     16    54%   32-41, 61-69
+app\main.py                    26      1    96%   92
+app\routers\__init__.py         0      0   100%
+app\routers\admin.py           98     18    82%   208-211, 229-230, 254-276
+app\routers\auth.py           107     10    91%   122-134, 213, 338, 349-364
+app\routers\data.py            26      0   100%
+app\routers\deliveries.py      71      9    87%   71-80, 96-105, 299-302, 318-321
+app\routers\requests.py        50     10    80%   106-115, 129-132, 145-146, 174-177
+app\security.py                26      0   100%
+---------------------------------------------------------
+TOTAL                         522     75    86%
