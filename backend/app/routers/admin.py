@@ -190,12 +190,57 @@ async def chain_audit(user=Depends(require_role("ADMIN")), conn=Depends(get_conn
     # şema değişmiyor, veritabanı sıfırlaması gerekmiyor.
     rows = await conn.fetch(
         """
-        SELECT v.*, b.delivery_hash, b.previous_hash
+        SELECT v.*, b.delivery_hash, b.previous_hash,
+               -- Bloğun hashlenen İÇERİĞİ. Panelde yalnızca özetler
+               -- görünüyordu; "blokta tam olarak ne var" sorusunun
+               -- cevabı yoktu. Yükün kendisi gösterilince hem içerik
+               -- hem de kişisel verinin burada OLMADIĞI görülüyor.
+               fn_delivery_payload(v.delivery_id) AS payload
           FROM v_chain_audit v
           JOIN blocks b ON b.block_index = v.block_index
          ORDER BY v.block_index
         """
     )
+
+    # OKUNUR GÖRÜNÜM İÇİN ADLAR
+    # -------------------------
+    # Blok yükü yalnızca kimlik NUMARALARI tutuyor; adlar orada bilerek
+    # yok. Ad değişebilir, numara değişmez - özet sabit kalsın diye.
+    #
+    # Panelde "prepared_by: 2" yerine "Ayşe Demir" yazmak için adlar
+    # ayrıca okunuyor. Bu adlar BUGÜNKÜ veritabanından geliyor, bloğun
+    # içinden değil: kullanıcı sonradan adını değiştirirse ekranda yeni
+    # ad görünür ama özet değişmez. Doğrulanan şey ham kayıt, bu
+    # gösterim değil - arayüz bunu açıkça söylüyor.
+    etiketler = {
+        r["delivery_id"]: dict(r)
+        for r in await conn.fetch(
+            """
+            SELECT d.id            AS delivery_id,
+                   c.name          AS center_name,
+                   up.full_name    AS prepared_name,
+                   uk.full_name    AS picked_name,
+                   uv.full_name    AS verified_name,
+                   ug.full_name    AS volunteer_name,
+                   ua.full_name    AS creator_name,
+                   (SELECT string_agg(cat.name || ' x' || ri.quantity ||
+                                      COALESCE(' ' || cat.unit, ''), ', '
+                                      ORDER BY cat.name)
+                      FROM request_items ri
+                      JOIN categories cat ON cat.id = ri.category_id
+                     WHERE ri.request_id = d.request_id) AS items_text
+              FROM deliveries d
+              LEFT JOIN centers c  ON c.id  = d.center_id
+              LEFT JOIN users   up ON up.id = d.prepared_by
+              LEFT JOIN users   uk ON uk.id = d.picked_up_by
+              LEFT JOIN users   uv ON uv.id = d.delivered_verified_by
+              LEFT JOIN users   ug ON ug.id = d.volunteer_id
+              LEFT JOIN requests rq ON rq.id = d.request_id
+              LEFT JOIN users   ua ON ua.id = rq.created_by
+             WHERE d.status = 'DELIVERED'
+            """
+        )
+    }
 
     acik = anchor.capalama_acik()
 
@@ -245,6 +290,18 @@ async def chain_audit(user=Depends(require_role("ADMIN")), conn=Depends(get_conn
         b = dict(r)
         a = capalar.get(b["block_index"])
         b["anchored"] = a is not None
+
+        # makbuz_var, anchored ile aynı değer - açık adı.
+        #
+        # DİKKAT: ikisi de yalnızca "VERİTABANINDA makbuz var mı" diyor.
+        # Blok kontratta gerçekten var mı sorusunun cevabı değil:
+        # Hardhat yeniden kurulduğunda makbuz duruyor ama kontrat boş
+        # kalıyor (anchor_state = 'kontratta_yok'). Karar verirken
+        # anchor_state kullanın, bu alanı değil.
+        #
+        # anchored adı testlerde kullanıldığı için korunuyor.
+        b["makbuz_var"] = b["anchored"]
+        b["labels"] = etiketler.get(b["delivery_id"])
         b["tx_hash"] = a["tx_hash"] if a else None
         b["chain_id"] = a["chain_id"] if a else None
 
@@ -337,12 +394,39 @@ async def anchor_missing(
     #
     # Çapa kaydı bir makbuz; kanıt kontratın kendisinde. O yüzden eksik
     # listesi doğrudan kontrata sorularak çıkarılıyor.
+    #
+    # v_chain_audit kullanılıyor çünkü bloğun KENDİ bütünlüğü de
+    # gerekiyor: is_valid, üç iç kontrolün (veri özeti, zincir bağı,
+    # blok özeti) birleşimi.
     rows = await conn.fetch(
-        "SELECT block_index, current_hash FROM blocks ORDER BY block_index"
+        "SELECT block_index, current_hash, is_valid FROM v_chain_audit"
+        " ORDER BY block_index"
     )
 
-    eksikler, kurcalanan = [], []
+    eksikler, kurcalanan, bozuk = [], [], []
     for b in rows:
+        # ---- 1) Bloğun kendi bütünlüğü ----------------------------
+        #
+        # BOZUK BLOK ÇAPALANMAZ
+        # ---------------------
+        # Çapalamak, bir özeti kontrata kalıcı olarak yazmak demek.
+        # İç denetimden geçmeyen bir bloğu çapalamak, sahte veriyi
+        # kalıcı olarak ONAYLAMAK olurdu - üstelik zincir üzerinde,
+        # yani geri alınamaz biçimde.
+        #
+        # Bu, teorik bir endişe değil. Şu sıra mümkün: Hardhat yeniden
+        # kurulur (tüm bloklar "kontratta kayıt yok" olur), bu arada
+        # veritabanındaki bir blok değiştirilir, sonra "Eksikleri
+        # çapala" denir. Kontrolsüz kalsaydı sahte özet zincire
+        # yazılırdı.
+        #
+        # Kurcalanmış blok önce düzeltilmeli (ya da kurcalama kabul
+        # edilip raporlanmalı); çapalama onu onarmaz, mühürler.
+        if b["is_valid"] is False:
+            bozuk.append(b["block_index"])
+            continue
+
+        # ---- 2) Kontratta ne var ----------------------------------
         try:
             sonuc = await anchor.dogrula(b["block_index"], b["current_hash"])
         except Exception:
@@ -403,7 +487,11 @@ async def anchor_missing(
     return {
         "capalanan_sayisi": len(capalanan),
         "capalananlar": capalanan,
+        # Kontratta kaydı var ama özet tutmuyor: kurcalama işareti.
         "kurcalanan_bloklar": kurcalanan,
+        # İç denetimden geçmedi: çapalanmadı, çünkü çapalamak sahte
+        # veriyi zincire kalıcı olarak yazmak olurdu.
+        "bozuk_bloklar": bozuk,
         "hatalar": hatalar,
     }
 
