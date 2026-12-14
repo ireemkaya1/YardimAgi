@@ -42,6 +42,12 @@ services:
       - ./initdb/07_capa_kontrat.sql:/docker-entrypoint-initdb.d/07_capa_kontrat.sql:ro
       # Aynı kontrata yeniden çapalama (Hardhat silinip kurulduğunda)
       - ./initdb/08_capa_yeniden.sql:/docker-entrypoint-initdb.d/08_capa_yeniden.sql:ro
+      # Hazirlayan da teslimi onaylayamaz (gorevler ayriligi)
+      - ./initdb/09_hazirlayan_onaylayamaz.sql:/docker-entrypoint-initdb.d/09_hazirlayan_onaylayamaz.sql:ro
+      # Talebi acan da teslimi onaylayamaz
+      - ./initdb/10_talep_acan_onaylayamaz.sql:/docker-entrypoint-initdb.d/10_talep_acan_onaylayamaz.sql:ro
+      # Talebi acan blok yukune eklendi (ozet degisir, sifirlama gerekir)
+      - ./initdb/11_talep_acan_yuke.sql:/docker-entrypoint-initdb.d/11_talep_acan_yuke.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
