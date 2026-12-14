@@ -104,10 +104,14 @@ Shell.init(async (host) => {
     // Zincirin tek cümlelik sonucu: dört durumdan biri.
     let verdict = ['neutral', 'Zincir bilgisi okunamadı'];
     if (chain) {
-        if (!chain.valid)                    verdict = ['bad', 'ZİNCİR BOZUK'];
-        else if (!chain.anchoring_enabled)   verdict = ['neutral', 'Zincir geçerli · çapalama kapalı'];
-        else if (!chain.anchors_valid)       verdict = ['bad', 'ÇAPALAR UYUŞMUYOR'];
-        else                                 verdict = ['good', 'Zincir doğrulandı'];
+        if (!chain.valid)                  verdict = ['bad', 'ZİNCİR BOZUK'];
+        else if (!chain.anchoring_enabled) verdict = ['neutral', 'Zincir geçerli · çapalama kapalı'];
+        else if (!chain.anchors_valid)     verdict = ['bad', 'ÇAPALAR UYUŞMUYOR'];
+        // Çapalanmamış blok bir hata değil, yapılacak iş. Eskiden
+        // "UYUŞMUYOR" görünüyordu ve gereksiz paniğe yol açıyordu.
+        else if (chain.anchors_pending)    verdict = ['neutral',
+                                              chain.anchors_pending + ' blok çapalanmayı bekliyor'];
+        else                               verdict = ['good', 'Zincir doğrulandı'];
     }
 
     const shortcuts = [
@@ -141,9 +145,13 @@ Shell.init(async (host) => {
             ${UI.infoRow('Çapalama', chain.anchoring_enabled
                 ? '<span class="badge open">Açık</span>'
                 : '<span class="badge grey">Kapalı</span>')}
-            ${chain.anchoring_enabled ? UI.infoRow('Kontratla uyum', chain.anchors_valid
-                ? '<span class="badge open">Tutarlı</span>'
-                : '<span class="badge critical">UYUŞMUYOR</span>') : ''}
+            ${chain.anchoring_enabled ? UI.infoRow('Kontratla uyum', !chain.anchors_valid
+                ? '<span class="badge critical">UYUŞMUYOR</span>'
+                // Bekleyen blok varken "Tutarlı" demek yanıltıcıydı:
+                // uyuşmazlık yok ama iş de bitmemiş. Üç durum ayrı.
+                : chain.anchors_pending
+                    ? '<span class="badge grey">' + chain.anchors_pending + ' blok bekliyor</span>'
+                    : '<span class="badge open">Tutarlı</span>') : ''}
           ` : ''}
           <div class="verdict ${verdict[0]}">${verdict[1]}</div>
           <div class="mt">
