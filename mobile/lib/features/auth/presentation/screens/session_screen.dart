@@ -14,8 +14,7 @@ class SessionScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(authControllerProvider);
-    final user = state.user;
+    final user = ref.watch(authenticatedUserProvider);
     if (user == null) {
       return const Scaffold(
         body: SafeArea(
@@ -35,9 +34,7 @@ class SessionScreen extends ConsumerWidget {
         ),
       );
     }
-    final onLogout = state.status == AuthStatus.authenticated
-        ? ref.read(authControllerProvider.notifier).logout
-        : null;
+    final onLogout = ref.read(authControllerProvider.notifier).logout;
     if (!admin &&
         (user.role == UserRole.attendant || user.role == UserRole.volunteer)) {
       return ProfileContent(user: user, onLogout: onLogout);

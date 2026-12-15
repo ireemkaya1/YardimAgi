@@ -73,6 +73,26 @@ void main() {
     );
   });
 
+  for (final value in [null, 0, -7, '37', 37.0]) {
+    test(
+      'görev kimlikleri pozitif JSON tamsayısı olmalıdır ($value, ${value.runtimeType})',
+      () {
+        expect(
+          () => VolunteerTask.available({'request_id': value}),
+          throwsFormatException,
+        );
+        expect(
+          () => VolunteerTask.personal({
+            'request_id': 37,
+            'id': value,
+            'status': 'ASSIGNED',
+          }),
+          throwsFormatException,
+        );
+      },
+    );
+  }
+
   test('tamamlanma sayısı yerel ay ve yıl sınırlarını kullanır', () {
     final monthStart = DateTime(2026, 3);
     VolunteerTask personal(String status, DateTime? date) =>

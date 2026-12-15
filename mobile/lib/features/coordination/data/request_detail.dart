@@ -21,16 +21,13 @@ enum RequestStatus {
 
 class RequestDetail {
   RequestDetail.fromJson(Map<String, dynamic> json)
-    : id = json['id'] as int,
+    : id = requirePositiveInt(json['id'], 'request ID'),
       status = RequestStatus.fromCode(json['status'] as String?),
       urgency = RequestUrgency.values
           .where((urgency) => urgency.code == json['urgency'])
           .firstOrNull,
       peopleNumber = json['people_number'] as int?,
-      items = List.unmodifiable([
-        for (final item in json['items'] as List<dynamic>? ?? [])
-          RequestedSupply.fromJson(item as Map<String, dynamic>),
-      ]),
+      items = RequestedSupply.parseList(json['items']),
       address = _text(json['address']),
       latitude = (json['latitude'] as num?)?.toDouble(),
       longitude = (json['longitude'] as num?)?.toDouble(),

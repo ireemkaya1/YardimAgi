@@ -29,7 +29,7 @@ class ProfileSettingsSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sessionUser = authControllerProvider.select((state) => state.user);
+    final sessionUser = authenticatedUserProvider;
     final user = ref.watch(sessionUser);
     final route = ModalRoute.of(context);
     ref.listen(sessionUser, (_, next) {

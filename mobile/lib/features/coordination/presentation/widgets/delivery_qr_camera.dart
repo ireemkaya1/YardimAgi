@@ -8,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_surfaces.dart';
+import '../../../auth/presentation/auth_controller.dart';
 
 final deliveryQrCameraProvider =
     Provider<Widget Function(ValueChanged<String>)>(
@@ -15,81 +16,153 @@ final deliveryQrCameraProvider =
           (onCode) => DeliveryQrCamera(onCode: onCode),
     );
 
-class DeliveryQrCamera extends StatefulWidget {
+class DeliveryQrCamera extends ConsumerStatefulWidget {
   const DeliveryQrCamera({super.key, required this.onCode});
 
   final ValueChanged<String> onCode;
 
   @override
-  State<DeliveryQrCamera> createState() => _DeliveryQrCameraState();
+  ConsumerState<DeliveryQrCamera> createState() => _DeliveryQrCameraState();
 }
 
-class _DeliveryQrCameraState extends State<DeliveryQrCamera>
+class _DeliveryQrCameraState extends ConsumerState<DeliveryQrCamera>
     with WidgetsBindingObserver {
   final _camera = MobileScannerController(
     autoStart: false,
     formats: const [BarcodeFormat.qrCode],
   );
-  bool _foreground = true;
-  bool _starting = false;
+  // Multiple scanner widgets can briefly coexist during a route transition.
+  // All of them share the same native camera.
+  static Future<void>? _operation;
+
+  late final _owner = ref.read(authenticatedUserProvider);
+  late bool _foreground;
+  ModalRoute<dynamic>? _route;
+  bool _visible = false;
+  bool _disposed = false;
+  bool _attemptedStart = false;
+  bool _acceptFrames = false;
+  int _generation = 0;
   bool _returningFromSettings = false;
   bool _received = false;
   bool _startFailed = false;
   String? _cameraNotice;
 
+  bool get _canUseCamera =>
+      !_disposed &&
+      mounted &&
+      _visible &&
+      (_route?.isCurrent ?? true) &&
+      _foreground &&
+      !_received &&
+      _owner != null &&
+      identical(_owner, ref.read(authenticatedUserProvider));
+
   @override
   void initState() {
     super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    final owner = _owner;
+    ref.listenManual(authenticatedUserProvider, (_, user) {
+      if (!identical(owner, user)) _stop();
+    });
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_start()));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+    final visible = ModalRoute.isCurrentOf(context) ?? true;
+    if (_visible == visible) return;
+    _visible = visible;
+    if (visible) {
+      final generation = _generation;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (generation == _generation && _canUseCamera) {
+          _start(allowPermissionRequest: !_attemptedStart);
+        }
+      });
+    } else {
+      _stop();
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _foreground = true;
-      if (_camera.value.hasCameraPermission || _returningFromSettings) {
-        _returningFromSettings = false;
-        unawaited(_start());
-      }
-    } else if ((state == AppLifecycleState.inactive &&
-            _camera.value.isRunning) ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
-      _foreground = false;
-      unawaited(_stop());
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    if (foreground) {
+      _start(
+        allowPermissionRequest: !_attemptedStart || _returningFromSettings,
+      );
+      _returningFromSettings = false;
+    } else {
+      _stop();
     }
   }
 
-  Future<void> _start() async {
-    if (!mounted || !_foreground || _starting || _received) return;
-    _starting = true;
-    if (_startFailed) setState(() => _startFailed = false);
+  static Future<void> _enqueue(Future<void> Function() action) async {
+    final previous = _operation;
+    final done = Completer<void>();
+    _operation = done.future;
     try {
-      await _camera.start();
-    } catch (_) {
-      if (mounted) setState(() => _startFailed = true);
+      if (previous != null) await previous;
+      await action();
     } finally {
-      _starting = false;
-      if (mounted && !_foreground) await _stop();
+      done.complete();
+      if (identical(_operation, done.future)) _operation = null;
     }
   }
 
-  Future<void> _stop() async {
-    try {
-      await _camera.stop();
-    } catch (_) {
-      // A platform pause or disposal may already have released the camera.
-    }
+  void _start({bool allowPermissionRequest = true}) {
+    final generation = _generation;
+    bool isCurrent() => generation == _generation && _canUseCamera;
+    _enqueue(() async {
+      if (!isCurrent() ||
+          (!allowPermissionRequest && !_camera.value.hasCameraPermission)) {
+        return;
+      }
+      _attemptedStart = true;
+      if (_startFailed) setState(() => _startFailed = false);
+      _acceptFrames = true;
+      try {
+        await _camera.start();
+      } catch (_) {
+        if (isCurrent()) {
+          _acceptFrames = false;
+          setState(() => _startFailed = true);
+        }
+      }
+    });
   }
 
-  Future<void> _toggleTorch() async {
-    try {
-      await _camera.toggleTorch();
-    } catch (_) {
-      if (mounted) setState(() => _cameraNotice = 'El feneri kullanılamadı.');
-    }
+  void _stop() {
+    _generation++;
+    _acceptFrames = false;
+    _enqueue(() async {
+      try {
+        await _camera.stop();
+      } catch (_) {
+        // The platform may have released the camera during suspension.
+      }
+    });
+  }
+
+  void _toggleTorch() {
+    final generation = _generation;
+    _enqueue(() async {
+      if (generation != _generation || !_canUseCamera || !_acceptFrames) return;
+      try {
+        await _camera.toggleTorch();
+      } catch (_) {
+        if (generation == _generation && _canUseCamera) {
+          setState(() => _cameraNotice = 'El feneri kullanılamadı.');
+        }
+      }
+    });
   }
 
   Future<void> _openSettings() async {
@@ -100,7 +173,7 @@ class _DeliveryQrCameraState extends State<DeliveryQrCamera>
       // If the system does not offer a shortcut, give manual instructions.
     }
     _returningFromSettings = false;
-    if (mounted) {
+    if (_canUseCamera) {
       setState(
         () => _cameraNotice =
             'Cihaz ayarlarından YardımAğı için kamera iznini açın.',
@@ -109,7 +182,7 @@ class _DeliveryQrCameraState extends State<DeliveryQrCamera>
   }
 
   void _detect(BarcodeCapture capture) {
-    if (!_foreground || _received) return;
+    if (!_acceptFrames || !_canUseCamera || !_camera.value.isRunning) return;
     final token = capture.barcodes
         .map((barcode) => barcode.rawValue)
         .nonNulls
@@ -121,8 +194,16 @@ class _DeliveryQrCameraState extends State<DeliveryQrCamera>
 
   @override
   void dispose() {
+    _disposed = true;
+    _acceptFrames = false;
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_camera.dispose());
+    _enqueue(() async {
+      try {
+        await _camera.dispose();
+      } catch (_) {
+        // The native session may already have been released.
+      }
+    });
     super.dispose();
   }
 

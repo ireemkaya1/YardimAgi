@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/app_surfaces.dart';
+import '../../../auth/presentation/auth_controller.dart';
 import '../../data/delivery_confirmation_repository.dart';
 import '../delivery_confirmation_controller.dart';
 import '../widgets/delivery_qr_camera.dart';
@@ -146,6 +147,7 @@ class _TokenEntry extends ConsumerStatefulWidget {
 
 class _TokenEntryState extends ConsumerState<_TokenEntry> {
   bool _manual = false;
+  int _cameraGeneration = 0;
   final _input = TextEditingController();
 
   @override
@@ -163,35 +165,49 @@ class _TokenEntryState extends ConsumerState<_TokenEntry> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: AppSpace.md,
-    children: [
-      OutlinedButton.icon(
-        onPressed: () => setState(() {
-          _input.clear();
-          _manual = !_manual;
-        }),
-        icon: Icon(
-          _manual ? Icons.qr_code_scanner_rounded : Icons.keyboard_outlined,
+  Widget build(BuildContext context) {
+    final generation = _cameraGeneration;
+    final owner = ref.read(authenticatedUserProvider);
+    final route = ModalRoute.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppSpace.md,
+      children: [
+        OutlinedButton.icon(
+          onPressed: () => setState(() {
+            _input.clear();
+            _manual = !_manual;
+            _cameraGeneration++;
+          }),
+          icon: Icon(
+            _manual ? Icons.qr_code_scanner_rounded : Icons.keyboard_outlined,
+          ),
+          label: Text(_manual ? 'Kameraya Dön' : 'QR Kodunu Elle Gir'),
         ),
-        label: Text(_manual ? 'Kameraya Dön' : 'QR Kodunu Elle Gir'),
-      ),
-      if (_manual) ...[
-        TextField(
-          controller: _input,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (_) => _submit(),
-          decoration: const InputDecoration(labelText: 'Teslimat QR kodu'),
-        ),
-        FilledButton(onPressed: _submit, child: const Text('QR Kodunu İncele')),
-      ] else
-        ref.watch(deliveryQrCameraProvider)((raw) {
-          if (mounted) widget.onToken(raw);
-        }),
-    ],
-  );
+        if (_manual) ...[
+          TextField(
+            controller: _input,
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            decoration: const InputDecoration(labelText: 'Teslimat QR kodu'),
+          ),
+          FilledButton(
+            onPressed: _submit,
+            child: const Text('QR Kodunu İncele'),
+          ),
+        ] else
+          ref.watch(deliveryQrCameraProvider)((raw) {
+            if (mounted &&
+                generation == _cameraGeneration &&
+                (route?.isCurrent ?? true) &&
+                identical(owner, ref.read(authenticatedUserProvider))) {
+              widget.onToken(raw);
+            }
+          }),
+      ],
+    );
+  }
 }

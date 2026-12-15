@@ -24,15 +24,15 @@ import 'package:yardim_agi/features/coordination/presentation/work_providers.dar
 const _requestId = 24;
 const _deliveryId = 724;
 const _token = '  synthetic_dropoff_code  ';
-const _receipt = DeliveryConfirmationReceipt(
-  requestId: _requestId,
-  deliveryId: _deliveryId,
-  localBlockNumber: 15,
-  blockHash: 'synthetic-local-hash-000000000000000000000000000000000000000000',
-  ethereumTransactionHash:
-      'synthetic-ethereum-hash-00000000000000000000000000000000000000',
-  anchoring: DeliveryAnchoringStatus.anchored,
-);
+final _blockHash = 'ab' * 32;
+final _txHash = '0x${'cd' * 32}';
+final _receipt = DeliveryConfirmationReceipt.fromJson({
+  'delivery_id': _deliveryId,
+  'block_index': 15,
+  'block_hash': _blockHash,
+  'tx_hash': _txHash,
+  'capa': 'capalandi',
+}, requestId: _requestId);
 
 RequestDetail _detail({
   int requestId = _requestId,
@@ -142,6 +142,9 @@ class _CameraPlatform extends MobileScannerPlatform {
   int disposals = 0;
   Rect? scanWindow;
   bool denied = false;
+  bool torchFails = false;
+  Completer<void>? pendingStart;
+  Completer<void>? pendingStop;
 
   @override
   Stream<BarcodeCapture?> get barcodesStream => frames.stream;
@@ -153,7 +156,8 @@ class _CameraPlatform extends MobileScannerPlatform {
   @override
   Future<MobileScannerViewAttributes> start(StartOptions options) async {
     starts++;
-    expect(options.formats, [BarcodeFormat.qrCode]);
+    expectSync(options.formats, [BarcodeFormat.qrCode]);
+    await pendingStart?.future;
     if (denied) {
       throw const MobileScannerException(
         errorCode: MobileScannerErrorCode.permissionDenied,
@@ -167,13 +171,21 @@ class _CameraPlatform extends MobileScannerPlatform {
   }
 
   @override
-  Future<void> stop() async => stops++;
+  Future<void> stop() async {
+    stops++;
+    await pendingStop?.future;
+  }
+
   @override
   Future<void> dispose() async => disposals++;
   @override
   Future<void> updateScanWindow(Rect? window) async => scanWindow = window;
   @override
-  Future<void> toggleTorch() async => torches.add(TorchState.on);
+  Future<void> toggleTorch() async {
+    if (torchFails) throw StateError('synthetic torch failure');
+    torches.add(TorchState.on);
+  }
+
   @override
   Widget buildCameraView() => const ColoredBox(color: Colors.black);
 
@@ -249,9 +261,9 @@ void main() {
     test('onay yanıtı çapalama sonucunu ayrıştırır ($code)', () {
       final receipt = DeliveryConfirmationReceipt.fromJson({
         'delivery_id': _deliveryId,
-        'block_index': 0,
-        'block_hash': 'test-block',
-        'tx_hash': code == 'capalandi' ? 'test-tx' : null,
+        'block_index': code == 'kapali' ? null : 15,
+        'block_hash': _blockHash,
+        'tx_hash': code == 'capalandi' ? _txHash : null,
         'capa': code,
       }, requestId: _requestId);
       expect(
@@ -259,8 +271,78 @@ void main() {
         (_requestId, _deliveryId),
       );
       expect(receipt.anchoring, expected);
-      expect(receipt.localBlockNumber, 0);
-      expect(receipt.blockHash, 'test-block');
+      expect(receipt.localBlockNumber, code == 'kapali' ? null : 15);
+      expect(receipt.blockHash, _blockHash);
+    });
+  }
+
+  for (final (label, overrides, expected) in [
+    (
+      'eksik işlem kimliği',
+      <String, Object?>{'tx_hash': null},
+      DeliveryAnchoringStatus.unavailable,
+    ),
+    (
+      'bozuk işlem kimliği',
+      <String, Object?>{'tx_hash': '0xxyz'},
+      DeliveryAnchoringStatus.unavailable,
+    ),
+    (
+      'geçersiz yerel blok numarası',
+      <String, Object?>{'block_index': 0},
+      DeliveryAnchoringStatus.unavailable,
+    ),
+    (
+      'bloğu olmayan çapa',
+      <String, Object?>{'block_hash': null},
+      DeliveryAnchoringStatus.unavailable,
+    ),
+    (
+      'bozuk yerel hash',
+      <String, Object?>{'block_hash': '0x123'},
+      DeliveryAnchoringStatus.unavailable,
+    ),
+    (
+      'başarısız durum ile işlem kimliği çelişiyor',
+      <String, Object?>{'capa': 'atilamadi'},
+      DeliveryAnchoringStatus.unavailable,
+    ),
+    (
+      'kapalı durum ile blok numarası çelişiyor',
+      <String, Object?>{'capa': 'kapali', 'tx_hash': null},
+      DeliveryAnchoringStatus.unavailable,
+    ),
+    (
+      'tanınmayan çapa durumu',
+      <String, Object?>{'capa': 'PENDING'},
+      DeliveryAnchoringStatus.unavailable,
+    ),
+    (
+      'başarısız çapada blok bilgisi eksik',
+      <String, Object?>{
+        'capa': 'atilamadi',
+        'block_hash': null,
+        'block_index': null,
+        'tx_hash': null,
+      },
+      DeliveryAnchoringStatus.failed,
+    ),
+  ]) {
+    test('makbuzda $label fiziksel onayı değiştirmez', () {
+      final receipt = DeliveryConfirmationReceipt.fromJson({
+        'delivery_id': _deliveryId,
+        'block_index': 12,
+        'block_hash': 'ab' * 32,
+        'tx_hash': '0x${'cd' * 32}',
+        'capa': 'capalandi',
+        ...overrides,
+      }, requestId: _requestId);
+      expect(
+        (receipt.requestId, receipt.deliveryId),
+        (_requestId, _deliveryId),
+      );
+      expect(receipt.anchoring, expected);
+      expect(receipt.ethereumTransactionHash, isNull);
     });
   }
 
@@ -314,11 +396,14 @@ void main() {
     () {
       final valid = DeliveryConfirmationTarget.fromRequest(_detail())!;
       expect((valid.requestId, valid.deliveryId), (_requestId, _deliveryId));
+      expect(
+        () => DeliveryConfirmationTarget.fromRequest(_detail(requestId: 0)),
+        throwsFormatException,
+      );
       for (final detail in [
         _detail(deliveryId: null),
         _detail(deliveryId: '724'),
         _detail(deliveryId: 0),
-        _detail(requestId: 0),
         _detail(status: 'DELIVERED'),
         _detail(deliveryStatus: 'PREPARING'),
         _detail(deliveryStatus: null),
@@ -475,6 +560,154 @@ void main() {
     },
   );
 
+  testWidgets('kamera devam etmeden önce geciken native stop tamamlanır', (
+    tester,
+  ) async {
+    final platform = _CameraPlatform();
+    useCamera(platform);
+    final repository = _Repository();
+    await mount(tester, repository: repository);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(platform.starts, 1);
+    final pending = platform.pendingStop = Completer<void>();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(platform.stops, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(platform.starts, 1);
+    platform.emit(_token);
+    await tester.pump();
+    expect(repository.inspections, isEmpty);
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(platform.starts, 2);
+    await tester.pump();
+    expect(find.text('El Fenerini Aç'), findsOneWidget);
+    platform.emit(_token);
+    await tester.pumpAndSettle();
+    expect(repository.inspections, [_token]);
+  });
+
+  testWidgets(
+    'kamera kapatılırken geciken native start ile temizlik çakışmaz',
+    (tester) async {
+      final platform = _CameraPlatform();
+      final pending = platform.pendingStart = Completer<void>();
+      useCamera(platform);
+      final repository = _Repository();
+      await mount(tester, repository: repository);
+      await tester.tap(action);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(platform.starts, 1);
+      await tester.tap(find.byTooltip('Geri'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(platform.disposals + platform.stops, 0);
+      platform.emit(_token);
+      pending.complete();
+      await tester.pumpAndSettle();
+      expect(platform.disposals, 1);
+      expect(repository.inspections, isEmpty);
+      expect(find.byType(DeliveryConfirmationScannerScreen), findsNothing);
+    },
+  );
+
+  testWidgets('fener hatasından sonra aynı kamera QR okuyabilir', (
+    tester,
+  ) async {
+    final platform = _CameraPlatform()..torchFails = true;
+    useCamera(platform);
+    final repository = _Repository();
+    await mount(tester, repository: repository);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    final torch = find.text('El Fenerini Aç');
+    await Scrollable.ensureVisible(tester.element(torch), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(torch.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('El feneri kullanılamadı.'), findsOneWidget);
+    platform.emit(_token);
+    await tester.pumpAndSettle();
+    expect(repository.inspections, [_token]);
+  });
+
+  testWidgets('elle girişe geçince eski kamera callback’i önizleme başlatmaz', (
+    tester,
+  ) async {
+    ValueChanged<String>? scan;
+    final repository = _Repository();
+    await mount(
+      tester,
+      repository: repository,
+      camera: (callback) {
+        scan = callback;
+        return const SizedBox();
+      },
+    );
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    final oldScan = scan!;
+    await tester.tap(find.text('QR Kodunu Elle Gir'));
+    await tester.pumpAndSettle();
+    oldScan(_token);
+    await tester.pumpAndSettle();
+    expect(repository.inspections, isEmpty);
+    expect(find.text('Kameraya Dön'), findsOneWidget);
+  });
+
+  testWidgets(
+    'kamera izni reddedilince ön plana dönüş izin istemini yinelemez',
+    (tester) async {
+      final platform = _CameraPlatform()..denied = true;
+      useCamera(platform);
+      await mount(tester, repository: _Repository());
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text('Kamera izni gerekli'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(platform.starts, 1);
+      expect(find.text('Kamera izni gerekli'), findsOneWidget);
+      platform.denied = false;
+      await tester.tap(find.text('Tekrar Dene'));
+      await tester.pumpAndSettle();
+      expect(platform.starts, 2);
+      await tester.tap(find.byTooltip('Geri'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('kamera beklerken doğrulanmış oturum kapanırsa tekrar başlamaz', (
+    tester,
+  ) async {
+    final platform = _CameraPlatform();
+    final pending = platform.pendingStart = Completer<void>();
+    useCamera(platform);
+    final repository = _Repository();
+    final container = await mount(tester, repository: repository);
+    await tester.tap(action);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(platform.starts, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    (container.read(authControllerProvider.notifier) as _Auth).signOut();
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    pending.complete();
+    platform.emit(_token);
+    await tester.pumpAndSettle();
+    expect(platform.starts, 1);
+    expect(platform.disposals, 1);
+    expect(repository.inspections, isEmpty);
+    expect(find.byType(DeliveryQrCamera), findsNothing);
+  });
+
   for (final wrongResponse in [true, false]) {
     testWidgets(
       'hatalı veya belirsiz sonuç tekrar gönderilmez ($wrongResponse)',
@@ -505,10 +738,9 @@ void main() {
         await tester.tap(confirm);
         if (wrongResponse) {
           repository.reply.complete(
-            const DeliveryConfirmationReceipt(
-              requestId: _requestId,
-              deliveryId: 725,
-            ),
+            DeliveryConfirmationReceipt.fromJson({
+              'delivery_id': 725,
+            }, requestId: _requestId),
           );
         } else {
           repository.reply.completeError(TimeoutException('internal details'));
@@ -528,6 +760,38 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'sunucu onaydan önce değişen teslimatı reddederse tek POST ve durum kontrolü kalır',
+    (tester) async {
+      ValueChanged<String>? scan;
+      final repository = _Repository();
+      await mount(
+        tester,
+        repository: repository,
+        camera: (callback) {
+          scan = callback;
+          return const SizedBox();
+        },
+      );
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      scan!(_token);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pump();
+      repository.reply.completeError(_httpError(409));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(DeliveryConfirmationIssue.conflict.message),
+        findsOneWidget,
+      );
+      expect(find.text('Teslimat Durumunu Kontrol Et'), findsOneWidget);
+      expect(find.text('Teslimat Tamamlandı'), findsNothing);
+      expect(confirm, findsNothing);
+      expect(repository.confirmations, hasLength(1));
+    },
+  );
 
   testWidgets('çıkıştan sonra eski onay sonucu gösterilmez', (tester) async {
     ValueChanged<String>? scan;
@@ -587,6 +851,11 @@ void main() {
         ({'is_usable': false}, DeliveryConfirmationIssue.invalidResponse),
         ({'is_usable': 'true'}, DeliveryConfirmationIssue.invalidResponse),
         ({'delivery_id': 0}, DeliveryConfirmationIssue.invalidResponse),
+        ({'request_id': null}, DeliveryConfirmationIssue.invalidResponse),
+        (
+          {'delivery_status': 'FUTURE_STATE'},
+          DeliveryConfirmationIssue.invalidResponse,
+        ),
       ]) {
     testWidgets('HTTP 200 üstünden geçersiz QR onaya açılmaz ($payload)', (
       tester,
@@ -744,13 +1013,13 @@ void main() {
     (
       DeliveryAnchoringStatus.anchored,
       true,
-      'Ethereum çapası kaydedildi.',
+      'Sunucu Ethereum çapasının kaydedildiğini bildirdi.',
       AppStatusTone.positive,
     ),
     (
       DeliveryAnchoringStatus.failed,
       false,
-      'Ethereum çapası kaydedilemedi. Yerel teslimat kaydı korunuyor.',
+      'Ethereum çapası kaydedilemedi. Sunucu yerel blok kaydı bildirdi.',
       AppStatusTone.warning,
     ),
     (
@@ -762,30 +1031,35 @@ void main() {
     (
       DeliveryAnchoringStatus.unavailable,
       false,
-      'Ethereum çapalama bilgisi bulunamadı.',
+      'Ethereum çapalama bilgisi doğrulanamadı.',
       AppStatusTone.neutral,
     ),
     (
       DeliveryAnchoringStatus.anchored,
       false,
-      'Ethereum çapalama bilgisi bulunamadı.',
+      'Ethereum çapalama bilgisi doğrulanamadı.',
       AppStatusTone.neutral,
     ),
   ]) {
     testWidgets(
       '$anchoring durumu (işlem kimliği: $hasTxHash) fiziksel teslimat onayından ayrı gösterilir',
       (tester) async {
+        final hasLocal =
+            anchoring == DeliveryAnchoringStatus.failed || hasTxHash;
         await mount(
           tester,
           screen: DeliveryConfirmationResultScreen(
-            receipt: DeliveryConfirmationReceipt(
-              requestId: _requestId,
-              deliveryId: _deliveryId,
-              anchoring: anchoring,
-              ethereumTransactionHash: hasTxHash
-                  ? _receipt.ethereumTransactionHash
-                  : null,
-            ),
+            receipt: DeliveryConfirmationReceipt.fromJson({
+              'delivery_id': _deliveryId,
+              'capa': switch (anchoring) {
+                DeliveryAnchoringStatus.anchored => 'capalandi',
+                DeliveryAnchoringStatus.failed => 'atilamadi',
+                DeliveryAnchoringStatus.disabled => 'kapali',
+                _ => null,
+              },
+              if (hasLocal) ...{'block_index': 15, 'block_hash': _blockHash},
+              if (hasTxHash) 'tx_hash': _txHash,
+            }, requestId: _requestId),
             onBack: () {},
           ),
         );
@@ -796,12 +1070,77 @@ void main() {
         expect(tester.widget<AppNotice>(notice).tone, tone);
         expect(
           find.byIcon(Icons.copy_rounded),
-          hasTxHash ? findsOneWidget : findsNothing,
+          findsNWidgets((hasTxHash ? 1 : 0) + (hasLocal ? 1 : 0)),
         );
-        expect(find.text('Belirtilmedi'), findsAtLeastNWidgets(1));
+        if (!hasTxHash) {
+          expect(find.text('Belirtilmedi'), findsAtLeastNWidgets(1));
+        }
       },
     );
   }
+
+  testWidgets('çapa başarısızken yerel blok eksikse kayıt korunuyor denmez', (
+    tester,
+  ) async {
+    final receipt = DeliveryConfirmationReceipt.fromJson({
+      'delivery_id': _deliveryId,
+      'capa': 'atilamadi',
+    }, requestId: _requestId);
+    await mount(
+      tester,
+      screen: DeliveryConfirmationResultScreen(receipt: receipt, onBack: () {}),
+    );
+    expect(find.text('Teslimat Tamamlandı'), findsOneWidget);
+    expect(
+      find.text('Ethereum çapası kaydedilemedi. Yerel blok bilgisi eksik.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('kayıt korunuyor'), findsNothing);
+  });
+
+  testWidgets(
+    'panoya yazma hatası fiziksel onayı veya çapa bilgisini değiştirmez',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final attempted = <String>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          attempted.add((call.arguments as Map)['text'] as String);
+          throw PlatformException(code: 'clipboard-unavailable');
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await mount(
+        tester,
+        screen: DeliveryConfirmationResultScreen(
+          receipt: _receipt,
+          onBack: () {},
+        ),
+      );
+      for (final label in [
+        'Blok hash değerini kopyala',
+        'Ethereum işlem kimliğini kopyala',
+      ]) {
+        final button = find.byTooltip(label);
+        await tester.scrollUntilVisible(button, 100);
+        await Scrollable.ensureVisible(tester.element(button), alignment: .5);
+        await tester.pumpAndSettle();
+        await tester.tap(button.hitTestable());
+        await tester.pumpAndSettle();
+        expect(find.text('Panoya kopyalanamadı.'), findsOneWidget);
+        expect(find.text('Panoya kopyalandı.'), findsNothing);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+      }
+      expect(attempted, [_receipt.blockHash, _receipt.ethereumTransactionHash]);
+      final completed = find.text('Teslimat Tamamlandı');
+      await tester.scrollUntilVisible(completed, -100);
+      expect(completed, findsOneWidget);
+    },
+  );
 
   testWidgets('sonuç yoksa onay gösterilmez', (tester) async {
     await mount(
@@ -857,7 +1196,8 @@ void main() {
         await tester.tap(button.hitTestable());
         await tester.pumpAndSettle();
       }
-      expect(find.text('synthetic-…00000000'), findsNWidgets(2));
+      expect(find.text('ababababab…abababab'), findsOneWidget);
+      expect(find.text('0xcdcdcdcd…cdcdcdcd'), findsOneWidget);
       final expansion = find.text('Teknik detayları görüntüle');
       await tester.scrollUntilVisible(expansion, 100);
       await Scrollable.ensureVisible(tester.element(expansion), alignment: .4);

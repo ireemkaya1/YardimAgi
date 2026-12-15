@@ -31,6 +31,7 @@ class DeliveryLocations {
   }
 
   Future<ResolvedDeliveryAddress?> reverseLookup(LatLng point) async {
+    if (!isDeliveryPoint(point)) return null;
     try {
       final results = await geocoding
           .placemarkFromCoordinates(point.latitude, point.longitude)

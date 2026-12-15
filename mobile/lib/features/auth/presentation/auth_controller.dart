@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../../core/network/api_client.dart';
@@ -16,6 +17,9 @@ class AuthState {
   final AuthStatus status;
   final AuthUser? user;
   final String? message;
+
+  AuthUser? get authenticatedUser =>
+      status == AuthStatus.authenticated ? user : null;
 }
 
 final secureStorageProvider = Provider((ref) => const FlutterSecureStorage());
@@ -44,6 +48,21 @@ final Provider<AuthRepository> authRepositoryProvider = Provider(
 final authControllerProvider = NotifierProvider<AuthController, AuthState>(
   AuthController.new,
 );
+
+final authenticatedUserProvider = Provider<AuthUser?>(
+  (ref) => ref.watch(
+    authControllerProvider.select((auth) => auth.authenticatedUser),
+  ),
+);
+
+final authenticatedApiSessionProvider = Provider<ApiSession?>((ref) {
+  if (ref.watch(authenticatedUserProvider) == null) return null;
+  return ref.watch(authRepositoryProvider).session;
+});
+
+bool isCurrentApiSession(Ref ref, ApiSession session) =>
+    ref.mounted &&
+    identical(ref.read(authenticatedApiSessionProvider), session);
 
 class AuthController extends Notifier<AuthState> {
   AuthRepository get _repository => ref.read(authRepositoryProvider);
@@ -87,27 +106,25 @@ class AuthController extends Notifier<AuthState> {
 
   Future<void> logout() async {
     if (state.status != AuthStatus.authenticated) return;
-    await _clearSession(updateState: true);
+    await _clearSession();
   }
 
   Future<void> expire(ApiSession session) async {
-    if (!identical(_repository.session, session)) return;
-    await _clearSession(updateState: state.status == AuthStatus.authenticated);
+    if (state.authenticatedUser == null ||
+        !identical(_repository.session, session)) {
+      return;
+    }
+    await _clearSession();
   }
 
-  Future<void> _clearSession({required bool updateState}) async {
-    if (updateState) {
-      state = AuthState(AuthStatus.loading, user: state.user);
-    }
+  Future<void> _clearSession() async {
+    state = const AuthState(AuthStatus.loading);
     try {
       await _repository.logout();
-      if (ref.mounted && updateState) _setUser(null);
-    } catch (_) {
-      if (ref.mounted && updateState) {
-        state = const AuthState(
-          AuthStatus.error,
-          message: 'Kayıtlı oturum silinemedi. Lütfen tekrar giriş yapın.',
-        );
+      if (ref.mounted) _setUser(null);
+    } catch (error) {
+      if (ref.mounted) {
+        state = AuthState(AuthStatus.error, message: _message(error));
       }
     }
   }
@@ -119,6 +136,13 @@ class AuthController extends Notifier<AuthState> {
   }
 
   String _message(Object error) {
+    if (error is ProviderException) return _message(error.exception);
+    if (error is ApiConfigurationException) {
+      return 'Uygulamanın güvenli sunucu adresi yapılandırılmamış.';
+    }
+    if (error is AuthStorageCleanupFailure) {
+      return 'Kayıtlı oturum silinemedi. Lütfen tekrar giriş yapın.';
+    }
     if (error is DioException) {
       if (error.response?.statusCode == 401) {
         return error.requestOptions.path == '/auth/login'

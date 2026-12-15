@@ -4,22 +4,34 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../../core/network/api_client.dart';
 import '../domain/auth_user.dart';
 
+class AuthStorageCleanupFailure implements Exception {
+  const AuthStorageCleanupFailure();
+}
+
 class AuthRepository {
   AuthRepository(this._api, this._storage);
 
   static const _tokenKey = 'yardimagi.access_token';
+  static const _signedOutMarker = 'signed_out';
   final Dio _api;
   final FlutterSecureStorage _storage;
-  ApiSession? session;
+  ApiSession? _session;
+  ApiSession? get session => _session;
 
   Future<AuthUser?> restore() async {
     final token = await _storage.read(key: _tokenKey);
-    if (token == null || token.isEmpty) return null;
-    session = ApiSession(token);
+    if (token == null || token.isEmpty || token == _signedOutMarker) {
+      return null;
+    }
+    final pending = ApiSession(token);
+    _session = pending;
     try {
-      return await _profile();
-    } catch (_) {
-      session = null;
+      return await _profile(pending);
+    } catch (error) {
+      _session = null;
+      if (error is DioException && error.response?.statusCode == 401) {
+        await logout();
+      }
       rethrow;
     }
   }
@@ -34,19 +46,23 @@ class AuthRepository {
     if (token is! String || token.isEmpty) {
       throw const FormatException('Missing access token');
     }
-    session = ApiSession(token);
+    final pending = ApiSession(token);
+    _session = pending;
     try {
-      final user = await _profile();
+      final user = await _profile(pending);
       await _storage.write(key: _tokenKey, value: token);
       return user;
     } catch (_) {
-      session = null;
+      _session = null;
       rethrow;
     }
   }
 
-  Future<AuthUser> _profile() async {
-    final response = await _api.get<Map<String, dynamic>>('/auth/me');
+  Future<AuthUser> _profile(ApiSession pending) async {
+    final response = await _api.get<Map<String, dynamic>>(
+      '/auth/me',
+      options: Options(extra: {expectedApiSession: pending}),
+    );
     final data = response.data!;
     return AuthUser(
       name: data['full_name'] as String,
@@ -57,7 +73,16 @@ class AuthRepository {
   }
 
   Future<void> logout() async {
-    session = null;
-    await _storage.delete(key: _tokenKey);
+    _session = null;
+    try {
+      await _storage.write(key: _tokenKey, value: _signedOutMarker);
+    } catch (_) {
+      // Deletion can still clear the credential if the overwrite fails.
+    }
+    try {
+      await _storage.delete(key: _tokenKey);
+    } catch (_) {
+      throw const AuthStorageCleanupFailure();
+    }
   }
 }

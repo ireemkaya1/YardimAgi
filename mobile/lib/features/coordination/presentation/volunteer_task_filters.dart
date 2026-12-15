@@ -45,6 +45,8 @@ class VolunteerTaskFilters {
   }) {
     final search = foldWorkSearch(query);
     final reference = _requestReference.firstMatch(search)?.group(1);
+    final requestId = reference == null ? null : int.tryParse(reference);
+    if (reference != null && requestId == null) return [];
     final matches = tasks.indexed.where((entry) {
       final (_, task) = entry;
       return (!personal ||
@@ -52,7 +54,9 @@ class VolunteerTaskFilters {
                   ? task.status?.isActive == true
                   : task.status == status)) &&
           (urgency == null || task.urgency == urgency) &&
-          _matchesSearch(task, search, reference);
+          (requestId != null
+              ? task.requestId == requestId
+              : _matchesSearch(task, search));
     }).toList();
 
     matches.sort((left, right) {
@@ -79,13 +83,8 @@ class VolunteerTaskFilters {
     return [for (final (_, task) in matches) task];
   }
 
-  static bool _matchesSearch(
-    VolunteerTask task,
-    String search,
-    String? reference,
-  ) {
+  static bool _matchesSearch(VolunteerTask task, String search) {
     if (search.isEmpty) return true;
-    if (reference != null) return task.requestId == int.tryParse(reference);
     if (search == '${task.requestId}') return true;
     final fields = [
       ?task.address,

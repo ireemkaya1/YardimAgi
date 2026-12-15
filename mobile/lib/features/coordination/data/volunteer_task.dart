@@ -29,13 +29,11 @@ class VolunteerTask {
     : this._(json, personal: true);
 
   VolunteerTask._(Map<String, dynamic> json, {required bool personal})
-    : requestId = json['request_id'] as int,
-      deliveryId = personal ? json['id'] as int : null,
-      status = personal
-          ? VolunteerDeliveryStatus.values
-                .where((status) => status.code == json['status'])
-                .firstOrNull
+    : requestId = requirePositiveInt(json['request_id'], 'request ID'),
+      deliveryId = personal
+          ? requirePositiveInt(json['id'], 'delivery ID')
           : null,
+      status = personal ? _deliveryStatus(json['status']) : null,
       urgency = RequestUrgency.values
           .where((urgency) => urgency.code == json['urgency'])
           .firstOrNull,
@@ -53,10 +51,7 @@ class VolunteerTask {
       deliveredAt = _date(json['delivered_at']),
       cancelledAt = _date(json['cancelled_at']),
       cancelReason = personal ? json['cancel_reason'] as String? : null,
-      supplies = List.unmodifiable([
-        for (final item in json['items'] as List<dynamic>? ?? [])
-          RequestedSupply.fromJson(item as Map<String, dynamic>),
-      ]);
+      supplies = RequestedSupply.parseList(json['items']);
 
   final int requestId;
   final int? deliveryId;
@@ -77,6 +72,12 @@ class VolunteerTask {
   final DateTime? cancelledAt;
   final String? cancelReason;
   final List<RequestedSupply> supplies;
+
+  static VolunteerDeliveryStatus _deliveryStatus(Object? value) =>
+      VolunteerDeliveryStatus.values
+          .where((status) => status.code == value)
+          .firstOrNull ??
+      (throw const FormatException('Invalid delivery status'));
 
   static DateTime? _date(Object? value) =>
       value is String ? DateTime.tryParse(value) : null;

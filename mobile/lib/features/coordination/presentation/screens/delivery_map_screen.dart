@@ -48,29 +48,52 @@ class _DeliveryMapScreenState extends State<DeliveryMapScreen> {
     setState(() {
       _candidate = index;
       _pin = point;
-      _tileReady = false;
+      _resetTiles();
     });
     _controller.move(point, 16);
   }
 
-  void _tileAvailable(int generation, LatLng point, int zoom) {
-    if (_tileReady) return;
+  void _resetTiles() {
+    _tileReady = false;
+    _tileError = false;
+    _tileGeneration++;
+  }
+
+  void _tileResult(
+    int generation, {
+    required bool pinTile,
+    bool failed = false,
+  }) {
+    if (!mounted || _tileGeneration != generation) return;
+    if (!pinTile && !failed) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted &&
-          !_tileReady &&
-          _pin == point &&
-          _zoom.round() == zoom &&
-          _tileGeneration == generation) {
-        setState(() => _tileReady = true);
-      }
+      if (!mounted || _tileGeneration != generation) return;
+      final ready = pinTile ? !failed : _tileReady;
+      final error = failed || _tileError;
+      if (ready == _tileReady && error == _tileError) return;
+      setState(() {
+        _tileReady = ready;
+        _tileError = error;
+      });
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   @override
   Widget build(BuildContext context) {
     final pin = _pin;
     final colors = Theme.of(context).colorScheme;
-    final canConfirm = pin != null && _zoom >= 15 && _tileReady && !_tileError;
+    final canConfirm = pin != null && _zoom >= 15 && _tileReady;
+    final generation = _tileGeneration;
+    final tileZoom = _zoom.round();
+    final pinOffset = pin == null || widget.readOnly
+        ? null
+        : const Epsg3857().latLngToOffset(pin, tileZoom.toDouble());
+    bool isPinTile(TileCoordinates coords) =>
+        pinOffset != null &&
+        coords.z == tileZoom &&
+        coords.x == (pinOffset.dx / 256).floor() &&
+        coords.y == (pinOffset.dy / 256).floor();
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -148,53 +171,46 @@ class _DeliveryMapScreenState extends State<DeliveryMapScreen> {
                             (_zoom >= 15) != (camera.zoom >= 15)) {
                           setState(() {
                             _zoom = camera.zoom;
-                            _tileReady = false;
+                            if (!widget.readOnly) _resetTiles();
                           });
                         }
                       },
                       onTap: widget.readOnly
                           ? null
                           : (_, point) {
-                              if (isDeliveryPoint(point)) {
+                              if (isDeliveryPoint(point) && _pin != point) {
                                 setState(() {
                                   _pin = point;
-                                  _tileReady = false;
+                                  _resetTiles();
                                 });
                               }
                             },
                     ),
                     children: [
                       TileLayer(
-                        key: ValueKey(_tileGeneration),
+                        // A layer owns callbacks for exactly one pin/zoom generation.
+                        key: ValueKey(generation),
                         urlTemplate: deliveryTileUrl,
                         userAgentPackageName: deliveryMapUserAgent,
                         panBuffer: 0,
                         maxNativeZoom: 19,
                         tileBuilder: (context, tileWidget, tile) {
-                          if (pin != null &&
-                              tile.imageInfo != null &&
-                              !tile.loadError &&
-                              tile.coordinates.z == _zoom.round()) {
-                            final offset = const Epsg3857().latLngToOffset(
-                              pin,
-                              tile.coordinates.z.toDouble(),
+                          if (tile.imageInfo != null && !tile.loadError) {
+                            _tileResult(
+                              generation,
+                              pinTile: isPinTile(tile.coordinates),
                             );
-                            if ((offset.dx / 256).floor() ==
-                                    tile.coordinates.x &&
-                                (offset.dy / 256).floor() ==
-                                    tile.coordinates.y) {
-                              _tileAvailable(
-                                _tileGeneration,
-                                pin,
-                                tile.coordinates.z,
-                              );
-                            }
                           }
                           return tileWidget;
                         },
-                        errorTileCallback: (_, _, _) {
-                          if (mounted && !_tileError) {
-                            setState(() => _tileError = true);
+                        errorTileCallback: (tile, _, _) {
+                          if (widget.readOnly ||
+                              tile.coordinates.z == tileZoom) {
+                            _tileResult(
+                              generation,
+                              pinTile: isPinTile(tile.coordinates),
+                              failed: true,
+                            );
                           }
                         },
                       ),
@@ -269,11 +285,7 @@ class _DeliveryMapScreenState extends State<DeliveryMapScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
                 child: AppContent(
                   child: OutlinedButton.icon(
-                    onPressed: () => setState(() {
-                      _tileError = false;
-                      _tileReady = false;
-                      _tileGeneration++;
-                    }),
+                    onPressed: () => setState(_resetTiles),
                     icon: const Icon(Icons.refresh_rounded),
                     label: const Text('Harita yüklenemedi. Tekrar dene'),
                   ),

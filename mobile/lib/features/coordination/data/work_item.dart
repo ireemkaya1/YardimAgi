@@ -1,3 +1,8 @@
+int requirePositiveInt(Object? value, String field) {
+  if (value is int && value > 0) return value;
+  throw FormatException('Invalid $field');
+}
+
 class RequestedSupply {
   RequestedSupply.fromJson(Map<String, dynamic> json)
     : categoryId = switch (json['category_id']) {
@@ -5,21 +10,38 @@ class RequestedSupply {
         _ => null,
       },
       code = json['code'] as String?,
-      name = json['name'] as String,
+      name = _supplyName(json['name']),
       unit = json['unit'] as String?,
-      quantity = json['quantity'] as num;
+      quantity = requirePositiveInt(json['quantity'], 'supply quantity');
 
   final int? categoryId;
   final String? code;
   final String name;
   final String? unit;
   final num quantity;
+
+  static List<RequestedSupply> parseList(Object? value) {
+    if (value == null) return const [];
+    if (value is! List) throw const FormatException('Invalid supplies');
+    return List.unmodifiable([
+      for (final item in value)
+        if (item is Map<String, dynamic>)
+          RequestedSupply.fromJson(item)
+        else
+          throw const FormatException('Invalid supply'),
+    ]);
+  }
+
+  static String _supplyName(Object? value) {
+    if (value is String && value.trim().isNotEmpty) return value;
+    throw const FormatException('Invalid supply name');
+  }
 }
 
 /// Summary fields from the attendant request read views.
 class WorkItem {
   WorkItem.fromJson(Map<String, dynamic> json)
-    : requestId = json['id'] as int?,
+    : requestId = requirePositiveInt(json['id'], 'request ID'),
       urgency = json['urgency'] as String,
       status = json['status'] as String?,
       address = json['address'] as String?,
@@ -29,10 +51,7 @@ class WorkItem {
       longitude = json['longitude'] as num?,
       center = json['center_name'] as String?,
       createdAt = DateTime.tryParse(json['created_at'] as String? ?? ''),
-      supplies = [
-        for (final item in json['items'] as List<dynamic>? ?? [])
-          RequestedSupply.fromJson(item as Map<String, dynamic>),
-      ];
+      supplies = RequestedSupply.parseList(json['items']);
 
   final int? requestId;
   final String urgency;

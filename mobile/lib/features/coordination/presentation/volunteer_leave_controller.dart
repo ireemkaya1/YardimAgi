@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/api_client.dart';
 import '../../auth/domain/auth_user.dart';
 import '../../auth/presentation/auth_controller.dart';
 import '../data/work_repository.dart';
@@ -80,17 +81,14 @@ class VolunteerLeaveController extends Notifier<VolunteerLeaveState> {
 
   @override
   VolunteerLeaveState build() {
-    ref.watch(
-      authControllerProvider.select(
-        (auth) => auth.status == AuthStatus.authenticated ? auth.user : null,
-      ),
-    );
+    ref.watch(authenticatedApiSessionProvider);
     return const VolunteerLeaveState();
   }
 
   Future<VolunteerLeaveResult?> leave(int deliveryId, String input) async {
-    final user = _volunteer;
-    if (user == null ||
+    final session = ref.read(authenticatedApiSessionProvider);
+    if (session == null ||
+        ref.read(authenticatedUserProvider)?.role != UserRole.volunteer ||
         state.busy ||
         state.needsVerification ||
         validateVolunteerLeaveReason(input) != null) {
@@ -116,8 +114,8 @@ class VolunteerLeaveController extends Notifier<VolunteerLeaveState> {
     try {
       await ref
           .read(workRepositoryProvider)
-          .leaveVolunteerDelivery(deliveryId, input.trim());
-      if (!_sameSession(user)) return null;
+          .leaveVolunteerDelivery(deliveryId, input.trim(), session);
+      if (!isCurrentApiSession(ref, session)) return null;
       for (final feed in VolunteerTaskFeed.values) {
         ref.invalidate(volunteerTasksProvider(feed));
       }
@@ -127,16 +125,16 @@ class VolunteerLeaveController extends Notifier<VolunteerLeaveState> {
       final issue = VolunteerLeaveIssue.fromError(error);
       if (issue == VolunteerLeaveIssue.session) {
         if (!ref.mounted) return null;
-        final current = ref.read(authControllerProvider).user;
-        if (current != null && !identical(current, user)) return null;
-        if (_sameSession(user)) {
+        final current = ref.read(authenticatedUserProvider);
+        if (current != null && !isCurrentApiSession(ref, session)) return null;
+        if (isCurrentApiSession(ref, session)) {
           state = VolunteerLeaveState(deliveryId: deliveryId, issue: issue);
         }
         return VolunteerLeaveResult.sessionExpired;
       }
-      if (!_sameSession(user)) return null;
+      if (!isCurrentApiSession(ref, session)) return null;
       if (issue.needsRefresh) {
-        await _verify(user, deliveryId, issue);
+        await _verify(session, deliveryId, issue);
       } else {
         state = VolunteerLeaveState(deliveryId: deliveryId, issue: issue);
       }
@@ -145,21 +143,22 @@ class VolunteerLeaveController extends Notifier<VolunteerLeaveState> {
   }
 
   Future<void> retryVerification() async {
-    final user = _volunteer;
+    final session = ref.read(authenticatedApiSessionProvider);
     final deliveryId = state.deliveryId;
     final issue = state.issue;
-    if (user == null ||
+    if (session == null ||
+        ref.read(authenticatedUserProvider)?.role != UserRole.volunteer ||
         state.busy ||
         !state.needsVerification ||
         deliveryId == null ||
         issue == null) {
       return;
     }
-    await _verify(user, deliveryId, issue);
+    await _verify(session, deliveryId, issue);
   }
 
   Future<void> _verify(
-    AuthUser user,
+    ApiSession session,
     int deliveryId,
     VolunteerLeaveIssue issue,
   ) async {
@@ -177,7 +176,7 @@ class VolunteerLeaveController extends Notifier<VolunteerLeaveState> {
     } catch (_) {
       failed = true;
     }
-    if (_sameSession(user)) {
+    if (isCurrentApiSession(ref, session)) {
       state = VolunteerLeaveState(
         deliveryId: deliveryId,
         issue: issue,
@@ -185,15 +184,4 @@ class VolunteerLeaveController extends Notifier<VolunteerLeaveState> {
       );
     }
   }
-
-  AuthUser? get _volunteer {
-    final auth = ref.read(authControllerProvider);
-    return auth.status == AuthStatus.authenticated &&
-            auth.user?.role == UserRole.volunteer
-        ? auth.user
-        : null;
-  }
-
-  bool _sameSession(AuthUser user) =>
-      ref.mounted && identical(_volunteer, user);
 }
